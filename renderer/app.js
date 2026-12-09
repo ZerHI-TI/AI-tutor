@@ -2718,9 +2718,10 @@ async function parseBookFile(file, onProgress) {
     title = r.title || baseName;
     segments = r.chapters.map(c => ({ title: c.title, text: c.text, children: c.sections }));
   } else if (ext === 'pdf') {
+    // копия до parsePdf: pdf.js отсоединяет (detach) переданный ArrayBuffer
+    pdfData = buf.slice(0);
     const r = await parsePdf(buf, onProgress);
     pdfPages = r.pages;
-    pdfData = buf; // исходный PDF — для просмотра страниц в оригинале
     segments = r.segments || detectStructure(r.pages.join('\n\n')).map(c => ({ title: c.title, text: c.text, children: c.sections }));
     // эвристическая разбивка без оглавления — ищем диапазоны страниц по тексту
     if (!r.segments) for (const s of segments) Object.assign(s, findPageRange(s.text, r.pages));
@@ -3036,9 +3037,10 @@ const readerPrefs = {
 async function renderPdfPages(container, book, ch) {
   const buf = await bookTextStore.get('pdf_' + book.id);
   if (!buf) throw new Error('Файл PDF не найден в хранилище. Удалите книгу и загрузите её заново.');
+  const data = buf.slice ? buf.slice(0) : buf; // pdf.js отсоединяет переданный буфер — передаём копию
   if (typeof pdfjsLib === 'undefined') throw new Error('Библиотека pdf.js не загружена.');
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js';
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const pdf = await pdfjsLib.getDocument({ data }).promise;
   let from = ch.pageStart != null ? ch.pageStart : 0;
   let to = ch.pageEnd != null ? ch.pageEnd : pdf.numPages - 1;
   from = Math.max(0, Math.min(from, pdf.numPages - 1));
