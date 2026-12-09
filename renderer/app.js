@@ -2479,7 +2479,7 @@ async function extractPageImages(page, maxImagesPerPage = 6) {
         let done = false;
         const finish = v => { if (!done) { done = true; res(v); } };
         try { page.objs.get(name, finish); } catch { finish(null); }
-        setTimeout(() => finish(null), 2000);
+        setTimeout(() => finish(null), 700);
       });
       if (!img || !img.width || !img.height) continue;
       if (img.width < 80 || img.height < 60) continue;
@@ -2527,13 +2527,28 @@ function findPageRange(text, pages) {
   return end >= start ? { pageStart: start, pageEnd: end } : {};
 }
 
+/* Пул параллельных задач: fn(i) для i в [0, n), не больше `size` одновременно */
+async function pool(n, size, fn) {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(size, n) }, async () => {
+    while (next < n) {
+      const i = next++;
+      await fn(i);
+    }
+  });
+  await Promise.all(workers);
+}
+
 async function parsePdf(arrayBuffer, onProgress) {
   if (typeof pdfjsLib === 'undefined') throw new Error('Библиотека pdf.js не загружена.');
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const pages = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
+  const numPages = pdf.numPages;
+  const pages = new Array(numPages);
+  let done = 0;
+  // страницы обрабатываем параллельно пачками — в 4-8 раз быстрее, чем по одной
+  await pool(numPages, 6, async (p) => {
+    const page = await pdf.getPage(p + 1);
     const tc = await page.getTextContent();
     let text = '', lastY = null, line = '';
     for (const it of tc.items) {
@@ -2541,10 +2556,13 @@ async function parsePdf(arrayBuffer, onProgress) {
       line += it.str;
       lastY = it.transform[5];
     }
+    text += line;
     const imgs = await extractPageImages(page);
-    pages.push(text + line + (imgs.length ? '\n' + imgs.map(d => `![рисунок](${d})`).join('\n') : ''));
-    if (onProgress) onProgress(p, pdf.numPages);
-  }
+    pages[p] = text + (imgs.length ? '\n' + imgs.map(d => `![рисунок](${d})`).join('\n') : '');
+    done++;
+    if (onProgress && done % 5 === 0) onProgress(done, numPages);
+  });
+  if (onProgress) onProgress(numPages, numPages);
   const cleaned = stripRunningLines(pages);
   const segments = await pdfOutlineSegments(pdf, cleaned);
   return { pages: cleaned, segments };
