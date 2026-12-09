@@ -671,6 +671,7 @@ function hideLoader() {
 document.getElementById('loader-cancel').addEventListener('click', () => {
   loaderDetail.textContent = 'Отменяю...';
   cancelActiveAI();
+  cancelBookParse();
 });
 
 // Вызывается на каждый потоковый чанк от модели
@@ -2527,11 +2528,16 @@ function findPageRange(text, pages) {
   return end >= start ? { pageStart: start, pageEnd: end } : {};
 }
 
-/* Пул параллельных задач: fn(i) для i в [0, n), не больше `size` одновременно */
+/* Пул параллельных задач: fn(i) для i в [0, n), не больше `size` одновременно.
+   Проверяет флаг отмены разбора книги — прерывает всё дерево задач. */
+let parseCancelled = false;
+function cancelBookParse() { parseCancelled = true; }
+
 async function pool(n, size, fn) {
   let next = 0;
   const workers = Array.from({ length: Math.min(size, n) }, async () => {
     while (next < n) {
+      if (parseCancelled) throw new Error('__cancelled__');
       const i = next++;
       await fn(i);
     }
@@ -2699,6 +2705,7 @@ async function aiStructureBook(bookTitle, segments) {
 }
 
 async function parseBookFile(file, onProgress) {
+  parseCancelled = false; // новый разбор — сброс отмены
   const ext = ((file.name.match(/\.(\w+)$/) || [])[1] || '').toLowerCase();
   const buf = await file.arrayBuffer();
   const baseName = file.name.replace(/\.[^.]+$/, '');
@@ -2806,6 +2813,10 @@ function renderBooks() {
       });
       if (!pendingBook.chapters.length) throw new Error('Не удалось извлечь текст из файла.');
     } catch (err) {
+      if (err.message === '__cancelled__') {
+        hideLoader();
+        return;
+      }
       appLog('book_parse_fail', `${file.name}: ${err.message}`);
       notifyError('Не удалось разобрать книгу: ' + err.message);
     }
