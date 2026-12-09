@@ -22,6 +22,8 @@ const EXPORTED = [
   'detectStructure', 'splitIntoSections', 'decodeTextFile', 'bookUnderstanding',
   'store_books', 'saveBook', 'getBook', 'deleteBook', 'bookTextStore', 'checkBookDone',
   'renderBooks', 'renderBook', 'BOOK_PASS_RATIO',
+  'validateLangEntries', 'store_lang', 'addLangEntry', 'removeLangEntry', 'getLangDict',
+  'langEntriesForBook', 'renderConfidenceBadges', 'sendLangToAnki', 'exportLangCardsForAnki', 'langEntryToCard',
   'segmentToChapter', 'mergeAuxChapters', 'buildChaptersFromGroups', 'aiStructureBook',
   'reflowText', 'stripRunningLines', 'looksLikeCode', 'readerPrefs',
   'collapseSpacedLetters', 'textForAI', 'findPageRange',

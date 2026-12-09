@@ -27,7 +27,8 @@ const ICONS = {
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
   activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   send: '<path d="m22 2-7 20-4-9-9-4 20-7z"/>',
-  library: '<path d="M3 3h4v18H3z"/><path d="M9 3h4v18H9z"/><path d="m14.5 4 5.5 1.5-4.5 17L10 21z"/>'
+  library: '<path d="M3 3h4v18H3z"/><path d="M9 3h4v18H9z"/><path d="m14.5 4 5.5 1.5-4.5 17L10 21z"/>',
+  sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/><path d="M5 16l.7 1.8L7.5 18.5l-1.8.7L5 21l-.7-1.8L2.5 18.5l1.8-.7L5 16z"/>'
 };
 
 function icon(name) {
@@ -82,7 +83,8 @@ const ROLES = {
   material: { label: 'Материалы (длинные тексты)', defaultMax: 8192 },
   tasks:    { label: 'Задания и карточки',          defaultMax: 4096 },
   quiz:     { label: 'Тесты, экзамены, планы',      defaultMax: 4096 },
-  chat:     { label: 'Чат с тьютором',              defaultMax: 4096 }
+  chat:     { label: 'Чат с тьютором',              defaultMax: 4096 },
+  language: { label: 'Языковой инструктор (перевод, разбор, словарь)', defaultMax: 4096 }
 };
 
 function getRoleConfig(role) {
@@ -167,6 +169,11 @@ const GENERIC_ACHIEVEMENTS = [
   { id: 'tasks_100', icon: 'pencil', name: 'Гроссмейстер практики', desc: 'Получить 100 принятых ИИ ответов на задания' },
   { id: 'first_book', icon: 'library', name: 'Читальный зал', desc: 'Добавить первую книгу в разбор' },
   { id: 'book_done', icon: 'award', name: 'Книголюб', desc: 'Полностью разобрать книгу: все главы и итоговый тест' },
+  { id: 'books_3', icon: 'library', name: 'Книжный червь', desc: 'Полностью разобрать 3 книги' },
+  { id: 'lang_first_word', icon: 'journal', name: 'Первое слово', desc: 'Добавить первое слово в языковой словарь' },
+  { id: 'lang_words_50', icon: 'layers', name: 'Собирататель', desc: 'Накопить 50 слов и оборотов в языковом словаре' },
+  { id: 'lang_words_200', icon: 'library', name: 'Лексикон', desc: 'Накопить 200 слов и оборотов в языковом словаре' },
+  { id: 'lang_review_100', icon: 'graduation', name: 'Полиглот', desc: 'Повторить 100 языковых карточек' },
   { id: 'night_owl', icon: 'clock', name: 'Ночной студент', desc: 'Заниматься с полуночи до 5 утра', secret: true },
   { id: 'early_bird', icon: 'flame', name: 'Ранняя пташка', desc: 'Заниматься с 5 до 7 утра', secret: true },
   { id: 'weekend', icon: 'calendar', name: 'Выходной? Не слышал', desc: 'Заниматься и в субботу, и в воскресенье одной недели', secret: true },
@@ -334,7 +341,12 @@ function bumpCounter(name, n = 1) {
   if (c.stagesCompleted >= 25) unlockAchievement('stages_25');
   if (c.materials >= 10) unlockAchievement('materials_10');
   if (c.cardsReviewed >= 100) unlockAchievement('cards_100');
+  if (c.langWords >= 1) unlockAchievement('lang_first_word');
+  if (c.langWords >= 50) unlockAchievement('lang_words_50');
+  if (c.langWords >= 200) unlockAchievement('lang_words_200');
+  if (c.langReviewed >= 100) unlockAchievement('lang_review_100');
   if (c.examsPassed >= 3) unlockAchievement('exams_3');
+  if (c.booksDone >= 3) unlockAchievement('books_3');
 }
 
 function checkStreakAchievements() {
@@ -509,7 +521,9 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
         throw new Error('Ошибка API (' + res.status + '): ' + text.slice(0, 400));
       }
       const data = await res.json();
-      const content = data.choices?.[0]?.message?.content;
+      const msg = data.choices?.[0]?.message || {};
+      // у reasoning-моделей текст ответа идёт в reasoning_content — берём как фолбэк
+      const content = msg.content || msg.reasoning_content || msg.reasoning;
       if (!content) throw new Error('Пустой ответ от модели.');
       recordActivity();
       return content;
@@ -518,7 +532,7 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
     // Читаем SSE-поток
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buf = '', content = '';
+    let buf = '', content = '', reasoning = '';
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -532,11 +546,15 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
         if (payload === '[DONE]') continue;
         try {
           const j = JSON.parse(payload);
-          const delta = j.choices?.[0]?.delta?.content || '';
-          if (delta) { content += delta; onChunk(content); }
+          const ch = j.choices?.[0] || {};
+          const delta = ch.delta || ch.message || {};
+          const d = delta.content || '';
+          if (d) { content += d; onChunk(content); }
+          reasoning += delta.reasoning_content || delta.reasoning || '';
         } catch { /* неполный JSON-чанк — пропускаем */ }
       }
     }
+    if (!content && reasoning) content = reasoning;
     if (!content) throw new Error('Пустой ответ от модели.');
     recordActivity();
     return content;
@@ -633,6 +651,21 @@ function validateCards(data) {
   const cs = Array.isArray(data && data.cards) ? data.cards : [];
   return cs.map(c => ({ front: asStr(c && c.front), back: asStr(c && c.back) }))
     .filter(c => c.front && c.back);
+}
+
+/* Валидатор языковых карточек из ответа модели (извлечение слов/оборотов из главы).
+   type: word | phrase | idiom | collocation; confidence: verified | generated | check */
+const LANG_TYPES = ['word', 'phrase', 'idiom', 'collocation'];
+const LANG_CONFIDENCES = ['verified', 'generated', 'check'];
+function validateLangEntries(data) {
+  const es = Array.isArray(data && data.entries) ? data.entries : [];
+  return es.map(e => ({
+    term: asStr(e && e.term),
+    translation: asStr(e && e.translation),
+    type: LANG_TYPES.includes(e && e.type) ? e.type : 'word',
+    note: asStr(e && e.note),
+    confidence: LANG_CONFIDENCES.includes(e && e.confidence) ? e.confidence : 'check'
+  })).filter(e => e.term && e.translation);
 }
 
 function validateTasks(data) {
@@ -1205,17 +1238,17 @@ function renderProfile() {
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="flame"></span>Серия дней</div><div class="stat-value flame">${calcStreak()}</div></div>
   </div>`));
 
-  // Тематические ачивки (прокачиваемые)
+  // Тематические ачивки (прокачиваемые) — единая сетка без группировок
   const themBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="layers"></span>Тематические ачивки</div></div>');
-  const discsWithThemes = Object.keys(s.thematic).filter(id => (s.thematic[id].themes || []).length);
-  if (!discsWithThemes.length) {
-    themBlock.appendChild(el('<p class="hint">Тематические ачивки появятся после создания плана обучения. Завершение курса даёт ранг «Новичок», дальше темы качаются заданиями, квестами и практикой.</p>'));
+  const allThemes = [];
+  for (const t of Object.values(s.thematic)) {
+    for (const th of (t.themes || [])) allThemes.push(th);
   }
-  for (const discId of discsWithThemes) {
-    const disc = getDiscipline(discId);
-    themBlock.appendChild(el(`<div class="ach-disc-name"><span class="icon" data-icon="book"></span>${escapeHtml(disc ? disc.name : 'Удалённая дисциплина')}</div>`));
+  if (!allThemes.length) {
+    themBlock.appendChild(el('<p class="hint">Тематические ачивки появятся после создания плана обучения. Завершение курса даёт ранг «Новичок», дальше темы качаются заданиями, квестами и практикой.</p>'));
+  } else {
     const grid = el('<div class="theme-grid"></div>');
-    for (const th of s.thematic[discId].themes) {
+    for (const th of allThemes) {
       const lvl = themeLevel(th.xp);
       const nextXp = lvl < 3 ? THEME_LEVEL_XP[lvl + 1] : null;
       const base = THEME_LEVEL_XP[lvl];
@@ -1231,17 +1264,30 @@ function renderProfile() {
   }
   root.appendChild(themBlock);
 
-  // Обычные ачивки
+  // Обычные ачивки — полученные можно удалить (крестик в углу)
   const genBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="award"></span>Достижения</div></div>');
   const grid = el('<div class="ach-grid"></div>');
   for (const a of GENERIC_ACHIEVEMENTS) {
     const got = s.unlocked[a.id];
     const hidden = a.secret && !got;
-    grid.appendChild(el(`<div class="ach-card${got ? ' unlocked' : ''}${hidden ? ' secret' : ''}" title="${got ? 'Получено ' + fmtDate(got) : hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}">
+    const card = el(`<div class="ach-card${got ? ' unlocked' : ''}${hidden ? ' secret' : ''}" title="${got ? 'Получено ' + fmtDate(got) : hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}">
+      ${got ? '<button class="ach-del" title="Удалить достижение"><span class="icon" data-icon="trash"></span></button>' : ''}
       <span class="icon" data-icon="${got ? a.icon : 'lock'}"></span>
       <div class="ach-name">${hidden ? '???' : escapeHtml(a.name)}</div>
       <div class="ach-desc">${hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}</div>
-    </div>`));
+    </div>`);
+    if (got) {
+      card.querySelector('.ach-del').addEventListener('click', e => {
+        e.stopPropagation();
+        showConfirmModal('Удалить достижение?', `«${a.name}» пропадёт из профиля (XP за неё будет вычтен). Повторно ачивку можно заработать снова.`, () => {
+          const st = getAch();
+          delete st.unlocked[a.id];
+          saveAch(st);
+          renderProfile();
+        });
+      });
+    }
+    grid.appendChild(card);
   }
   genBlock.appendChild(grid);
   root.appendChild(genBlock);
@@ -1551,7 +1597,16 @@ function renderStage(d, item, idx, today) {
       const btn = el(`<button class="lesson-step${doneStep ? ' completed' : ''}" ${unlocked ? '' : 'disabled'}>
         <span class="icon" data-icon="${doneStep ? 'check' : unlocked ? st.icon : 'lock'}"></span>${st.label}
       </button>`);
-      if (unlocked) btn.addEventListener('click', () => openLessonStep(d, item, st.id, stage));
+      if (unlocked) btn.addEventListener('click', () => {
+        // повторный клик по открытому шагу сворачивает рабочую область
+        const ws = stage.querySelector('.lesson-workspace');
+        if (stage._openStep === st.id && ws && !ws.classList.contains('hidden')) {
+          ws.classList.add('hidden');
+          stage._openStep = null;
+          return;
+        }
+        openLessonStep(d, item, st.id, stage);
+      });
       stepsRow.appendChild(btn);
     }
     stage.appendChild(stepsRow);
@@ -1570,6 +1625,7 @@ function workspaceOf(stage) {
 
 async function openLessonStep(d, item, stepId, stage) {
   const ws = workspaceOf(stage);
+  stage._openStep = stepId;
   const s = d.settings;
 
   if (stepId === 'material') {
@@ -1722,7 +1778,7 @@ async function openLessonStep(d, item, stepId, stage) {
       const updateStatus = () => {
         status.textContent = item.lesson.cards
           ? `Карточки повторены (${item.cardsData.length} из ${item.cardsData.length}). Можно возвращаться для повторения в любой момент.`
-          : `Переверните каждую карточку, чтобы повторить: просмотрено ${reviewed.size} из ${item.cardsData.length}.`;
+          : `Переворачивайте карточки для повторения — не обязательно все: просмотрено ${reviewed.size} из ${item.cardsData.length}.`;
       };
       renderFlashcards(box, item.cardsData, idx => {
         if (reviewed.has(idx)) return;
@@ -1742,7 +1798,18 @@ async function openLessonStep(d, item, stepId, stage) {
 
       const row = el('<div class="tasks-done-row"></div>');
       if (!item.lesson.cards) {
-        const skipBtn = el('<button class="btn small primary">Перейти к тесту</button>');
+        // повторение можно завершить в любой момент — прокликивать все карточки не обязательно
+        const finishBtn = el('<button class="btn small primary">Завершить повторение</button>');
+        finishBtn.addEventListener('click', () => {
+          showConfirmModal('Завершить повторение?', 'Прогресс по карточкам сохранится, их можно будет пересмотреть в любой момент.', () => {
+            item.lesson.cards = true;
+            saveDiscipline(d);
+            addJournal(d, `Повторение карточек по теме «<strong>${escapeHtml(item.title)}</strong>» завершено (${reviewed.size} из ${item.cardsData.length} просмотрено)`, 'pass');
+            refreshStageLater(d);
+          });
+        });
+        row.appendChild(finishBtn);
+        const skipBtn = el('<button class="btn small">Перейти к тесту</button>');
         skipBtn.addEventListener('click', () => {
           showConfirmModal('Перейти к тесту?', 'Флешкарточки можно будет повторить в любой момент, прогресс по ним сохранится.', () => {
             item.lesson.cards = true;
@@ -2221,6 +2288,107 @@ function deleteBook(id) {
   store_books.list = store_books.list.filter(b => b.id !== id);
   bookTextStore.del('book_' + id);
   bookTextStore.del('pdf_' + id);
+}
+
+/* ================= Языковой инструктор =================
+   Общий словарь пользователя (сквозь все книги): localStorage 'lang_dict'.
+   Запись: { id, term, translation, type, note, confidence, quote,
+             sources: [{bookId, bookTitle, chapterId, chapterTitle}], addedAt } */
+const store_lang = {
+  get entries() { try { return JSON.parse(localStorage.getItem('lang_dict')) || []; } catch { return []; } },
+  set entries(v) { safeSet('lang_dict', JSON.stringify(v)); }
+};
+
+function getLangDict() { return store_lang.entries; }
+
+/* Добавление записи: дедупликация по term (регистронезависимо) — перевод и заметка
+   обновляются, источник (книга/глава/цитата) дописывается. Возвращает запись. */
+function addLangEntry({ term, translation, type = 'word', note = '', confidence = 'generated', quote = '', bookId = null, bookTitle = '', chapterId = null, chapterTitle = '' }) {
+  term = String(term || '').trim();
+  if (!term) return null;
+  const list = store_lang.entries;
+  const key = term.toLowerCase();
+  let e = list.find(x => x.term.toLowerCase() === key);
+  if (!e) {
+    e = { id: 'le' + Date.now() + Math.floor(Math.random() * 1e4), term, translation: '', type, note: '', confidence: 'generated', quote: '', sources: [], addedAt: Date.now() };
+    list.push(e);
+    bumpCounter('langWords');
+  }
+  if (translation) e.translation = translation;
+  if (LANG_TYPES.includes(type)) e.type = type;
+  if (note) e.note = note;
+  if (LANG_CONFIDENCES.includes(confidence)) e.confidence = confidence;
+  if (quote) e.quote = String(quote).slice(0, 300);
+  if (bookId) {
+    e.sources = e.sources || [];
+    if (!e.sources.some(s => s.bookId === bookId && s.chapterId === chapterId)) {
+      e.sources.push({ bookId, bookTitle, chapterId, chapterTitle });
+    }
+  }
+  store_lang.entries = list;
+  return e;
+}
+
+function removeLangEntry(id) {
+  store_lang.entries = store_lang.entries.filter(e => e.id !== id);
+}
+
+/* Бейджи достоверности из ответов модели.
+   Модель помечает утверждения токенами ⟦verified⟧ / ⟦generated⟧ / ⟦check⟧ —
+   заменяем их на бейджи после рендера markdown. */
+const CONF_BADGES = {
+  verified:  '<span class="conf-badge verified">проверено по словарю</span>',
+  generated: '<span class="conf-badge generated">сгенерировано</span>',
+  check:     '<span class="conf-badge check">требует проверки</span>'
+};
+function renderConfidenceBadges(html) {
+  return String(html).replace(/⟦(verified|generated|check)⟧/g, (_, k) => CONF_BADGES[k] || '');
+}
+
+/* Anki для языковых карточек: фронт — слово/оборот, бэк — перевод + контекст */
+function langEntryToCard(e) {
+  const back = [e.translation, e.note, e.quote ? `«${e.quote}»` : '']
+    .filter(Boolean).join('<br><br>');
+  return { front: e.term, back };
+}
+
+async function sendLangToAnki(entries, deckName) {
+  const notes = entries.map(e => {
+    const c = langEntryToCard(e);
+    return {
+      deckName,
+      modelName: 'Basic',
+      fields: { Front: c.front, Back: c.back },
+      options: { allowDuplicate: false },
+      tags: ['ai-tutor', 'language', ankiTag(e.term).slice(0, 40)]
+    };
+  });
+  let res;
+  try {
+    res = await fetch(ANKI_URL, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'addNotes', version: 6, params: { notes } })
+    });
+  } catch {
+    throw new Error('Anki не отвечает. Установите Anki и дополнение AnkiConnect (код 2055492159), затем запустите Anki и повторите.');
+  }
+  const data = await res.json();
+  if (data.error) throw new Error('Anki вернул ошибку: ' + data.error);
+  return data.result;
+}
+
+function exportLangCardsForAnki(entries, filename) {
+  const clean = s => String(s).replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
+  const text = entries.map(e => {
+    const c = langEntryToCard(e);
+    return `${clean(c.front)}\t${clean(c.back)}`;
+  }).join('\n');
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 /* ---------- Парсинг файлов ---------- */
@@ -2771,6 +2939,7 @@ function checkBookDone(book) {
     book.doneAt = Date.now();
     saveBook(book);
     unlockAchievement('book_done');
+    bumpCounter('booksDone');
   }
 }
 
@@ -2787,6 +2956,24 @@ async function genBookQuiz(book, scopeTitle, text, count) {
 
 /* ---------- UI: список книг и редактор структуры ---------- */
 let pendingBook = null; // распарсенная книга на экране проверки структуры
+
+const LANG_OPTIONS = ['английский', 'немецкий', 'французский', 'испанский', 'итальянский', 'португальский', 'польский', 'китайский', 'японский', 'корейский', 'турецкий'];
+
+/* Комбо выбора языка книги: пресеты + «свой вариант» */
+function langComboField(anchor, value) {
+  const own = value && !LANG_OPTIONS.includes(value);
+  anchor.appendChild(el(`<span class="combo-field">
+    <select>
+      ${LANG_OPTIONS.map(n => `<option value="${n}" ${n === value ? 'selected' : ''}>${n}</option>`).join('')}
+      <option value="__own"${own ? ' selected' : ''}>Свой…</option>
+    </select>
+    <span class="combo-own${own ? '' : ' hidden'}"><input type="text" value="${own ? escapeHtml(value) : ''}" placeholder="язык книги"></span>
+  </span>`));
+  const sel = anchor.querySelector('select');
+  const ownBox = anchor.querySelector('.combo-own');
+  sel.addEventListener('change', () => ownBox.classList.toggle('hidden', sel.value !== '__own'));
+  return () => sel.value === '__own' ? ownBox.querySelector('input').value.trim() : sel.value;
+}
 
 function renderBooks() {
   const root = document.getElementById('view-books');
@@ -2853,6 +3040,11 @@ function renderStructureEditor(root) {
   root.appendChild(el(`<h2>Проверка структуры: «${escapeHtml(pb.title)}»</h2>`));
   root.appendChild(el('<p class="hint">Автоматически определены главы. Проверьте: можно переименовать главу, объединить её с предыдущей или удалить. Текст глав при объединении склеивается.</p>'));
 
+  const langRow = el('<div class="controls" style="margin-bottom:14px"><span class="disc-meta" style="margin:0">Язык книги (для переводов и разбора):</span></div>');
+  const getLang = langComboField(langRow, pb.lang || 'английский');
+  pb.getLang = getLang;
+  root.appendChild(langRow);
+
   const listBox = el('<div class="structure-list"></div>');
   const redraw = () => { root.innerHTML = ''; renderBooks(); };
   pb.chapters.forEach((ch, i) => {
@@ -2892,6 +3084,8 @@ function renderStructureEditor(root) {
       createdAt: Date.now(),
       hasPdf: !!pb.pdfData,
       pdfPageCount: pb.pdfPageCount || 0,
+      lang: (pb.getLang && pb.getLang()) || pb.lang || '',
+      langMode: 'read',
       chapters: pb.chapters.map((c, i) => ({
         id: 'ch' + i,
         title: c.title,
@@ -2951,6 +3145,52 @@ function renderBook() {
     <div class="plan-meta">${(book.format || '').toUpperCase()} · добавлена ${fmtDate(book.createdAt)} · закрыто глав: ${done} из ${book.chapters.length}${u != null ? ` · оценка понимания: <strong>${u}%</strong>` : ''}${book.doneAt ? ` · разобрана ${fmtDate(book.doneAt)}` : ''}</div>
     <div class="progressbar"><div style="width:${pct}%"></div></div>
   </div>`));
+
+  // Языковой инструктор: язык можно включить/сменить в любой момент,
+  // без него вкладка инструктора недоступна
+  {
+    const langRow = el(`<div class="controls lang-mode-row" style="align-items:center">
+      <span class="disc-meta" style="margin:0">Язык книги (для переводов и разбора):</span>
+    </div>`);
+    const getLang = langComboField(langRow, book.lang || 'английский');
+    const applyBtn = el(`<button class="btn small${book.lang ? '' : ' primary'}">${book.lang ? 'Сменить язык' : 'Включить языковой инструктор'}</button>`);
+    langRow.appendChild(applyBtn);
+    applyBtn.addEventListener('click', () => {
+      const lang = getLang();
+      if (!lang) { notifyError('Укажите язык книги.'); return; }
+      book.lang = lang;
+      saveBook(book);
+      renderBook();
+    });
+    root.appendChild(langRow);
+    if (book.lang) {
+      const modeRow = el(`<div class="controls lang-mode-row">
+        <span class="disc-meta" style="margin:0">Режим:</span>
+        <button class="btn small mode-read${book.langMode !== 'study' ? ' primary' : ''}">Читаю</button>
+        <button class="btn small mode-study${book.langMode === 'study' ? ' primary' : ''}">Учусь</button>
+      </div>`);
+      modeRow.querySelector('.mode-read').addEventListener('click', () => { book.langMode = 'read'; saveBook(book); renderBook(); });
+      modeRow.querySelector('.mode-study').addEventListener('click', () => { book.langMode = 'study'; saveBook(book); renderBook(); });
+      root.appendChild(modeRow);
+      root.appendChild(el(`<p class="hint">${book.langMode === 'study'
+        ? 'Режим «Учусь»: перевод фрагментов сопровождается разбором оборотов, можно разбирать слова и отправлять их в словарь.'
+        : 'Режим «Читаю»: минимум вмешательства — выделите фрагмент и нажмите «Объяснить» или «Перевести». Полный разбор доступен в режиме «Учусь».'}</p>`));
+    } else {
+      root.appendChild(el('<p class="hint">Языковой инструктор выключен. Укажите язык книги выше — откроются перевод фрагментов, разбор слов и словарь.</p>'));
+    }
+  }
+
+  const tabs = el(`<div class="tabs">
+    <button class="tab-btn${current.tab !== 'lang' ? ' active' : ''}" data-tab="plan">Главы и тесты</button>
+    <button class="tab-btn${current.tab === 'lang' ? ' active' : ''}" data-tab="lang" ${book.lang ? '' : 'disabled title="Укажите язык книги при загрузке, чтобы открыть языковой инструктор"'}>Языковой инструктор</button>
+  </div>`);
+  tabs.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    navigate('book', null, b.dataset.tab, book.id);
+  }));
+  root.appendChild(tabs);
+
+  if (current.tab === 'lang' && book.lang) { renderLangTab(root, book); hydrateIcons(root); return; }
 
   const chBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="journal"></span>Главы</div></div>');
   book.chapters.forEach((ch, i) => {
@@ -3024,6 +3264,186 @@ function renderBook() {
   dangerRow.appendChild(delBtn);
   root.appendChild(dangerRow);
   hydrateIcons(root);
+}
+
+/* ---------- Вкладка «Языковой инструктор» ---------- */
+const LANG_TYPE_LABELS = { word: 'слово', phrase: 'оборот', idiom: 'идиома', collocation: 'коллокация' };
+const LANG_CONF_LABELS = { verified: 'проверено по словарю', generated: 'сгенерировано', check: 'требует проверки' };
+
+function langEntriesForBook(bookId) {
+  return getLangDict().filter(e => (e.sources || []).some(s => s.bookId === bookId));
+}
+
+function renderLangTab(root, book) {
+  const entries = langEntriesForBook(book.id);
+  root.appendChild(el(`<h2><span class="icon" data-icon="graduation"></span>Языковой инструктор: ${escapeHtml(book.lang)}</h2>`));
+  root.appendChild(el(`<p class="hint">Выделяйте фрагменты прямо в тексте главы — в режиме «Учусь» доступны перевод с разбором оборотов, анализ слов и добавление в словарь. Всего в словаре: <strong>${getLangDict().length}</strong>, из этой книги: <strong>${entries.length}</strong>.</p>`));
+
+  // --- Извлечение слов из главы (предлагает ИИ, пользователь отмечает нужные) ---
+  const extractBlock = el(`<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="sparkles"></span>Подобрать слова из главы</div></div>`);
+  const chSel = el(`<select class="lang-ch-select">${book.chapters.map((c, i) => `<option value="${i}">${escapeHtml(truncateText(c.title, 60))}</option>`).join('')}</select>`);
+  const extractBtn = el('<button class="btn small primary">Подобрать слова и обороты</button>');
+  const extractWs = el('<div class="lang-extract-ws"></div>');
+  const extractRow = el('<div class="controls"></div>');
+  extractRow.appendChild(chSel);
+  extractRow.appendChild(extractBtn);
+  extractBlock.appendChild(extractRow);
+  extractBlock.appendChild(extractWs);
+  root.appendChild(extractBlock);
+
+  extractBtn.addEventListener('click', async () => {
+    const idx = +chSel.value;
+    const ch = book.chapters[idx];
+    extractWs.innerHTML = '';
+    extractWs.appendChild(el('<p class="hint">Подбираю полезные слова, идиомы и коллокации...</p>'));
+    extractBtn.disabled = true;
+    try {
+      const texts = await bookTextStore.get('book_' + book.id);
+      const chText = texts && texts.chapters[idx] ? texts.chapters[idx].text : '';
+      if (!chText) throw new Error('Текст главы не найден.');
+      const data = await genJSON(
+        `Ты — преподаватель ${book.lang} языка. Извлеки из фрагмента самые полезные для изучения единицы: частотные слова, идиомы, коллокации, устойчивые обороты. Имена собственные, артикли и редкие слова, встречающиеся один раз в сцене, НЕ включай или помечай "check". Отвечай ТОЛЬКО валидным JSON: {"entries":[{"term":"слово или оборот","translation":"перевод на русский","type":"word|phrase|idiom|collocation","note":"краткий комментарий: регистр, нюанс, типичная ошибка","confidence":"verified|generated|check"}]}. verified — только если уверен по словарю; иначе generated или check. Не воспроизводи длинные фрагменты текста. Пиши на русском.`,
+        `Глава «${ch.title}» книги «${book.title}»:\n${truncateText(textForAI(chText), 10000)}`,
+        'language'
+      );
+      const found = validateLangEntries(data).filter(e => !getLangDict().some(x => x.term.toLowerCase() === e.term.toLowerCase()));
+      extractWs.innerHTML = '';
+      if (!found.length) {
+        extractWs.appendChild(el('<p class="hint">Новых полезных единиц не нашлось — возможно, они уже в словаре.</p>'));
+        return;
+      }
+      extractWs.appendChild(el(`<p class="hint">Отметьте, что добавить в словарь (найдено: ${found.length}):</p>`));
+      const list = el('<div class="lang-extract-list"></div>');
+      found.forEach((e, i) => {
+        const row = el(`<label class="lang-extract-row">
+          <input type="checkbox" checked data-i="${i}">
+          <span class="lang-term">${escapeHtml(e.term)}</span>
+          <span class="lang-translation">${escapeHtml(e.translation)}</span>
+          <span class="conf-badge ${e.confidence}">${LANG_CONF_LABELS[e.confidence]}</span>
+        </label>`);
+        list.appendChild(row);
+      });
+      extractWs.appendChild(list);
+      const addBtn = el('<button class="btn small primary">Добавить отмеченные в словарь</button>');
+      addBtn.addEventListener('click', () => {
+        let added = 0;
+        list.querySelectorAll('input[type=checkbox]:checked').forEach(cb => {
+          const e = found[+cb.dataset.i];
+          if (addLangEntry({ ...e, bookId: book.id, bookTitle: book.title, chapterId: ch.id, chapterTitle: ch.title })) added++;
+        });
+        showConfirmModal('Готово', `Добавлено в словарь: ${added}.`, () => { if (current.type === 'book') renderBook(); });
+      });
+      extractWs.appendChild(addBtn);
+    } catch (e) {
+      extractWs.innerHTML = '';
+      showError(extractWs, e);
+    }
+    extractBtn.disabled = false;
+  });
+
+  // --- Словарь по книге ---
+  const dictBlock = el(`<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="journal"></span>Словарь по книге (${entries.length})</div></div>`);
+  if (!entries.length) {
+    dictBlock.appendChild(el('<p class="hint">Пока пусто: выделяйте слова в тексте главы («Разобрать» → «В словарь») или подберите их кнопкой выше.</p>'));
+  } else {
+    const list = el('<div class="lang-dict-list"></div>');
+    entries.sort((a, b) => a.term.localeCompare(b.term)).forEach(e => {
+      const src = (e.sources || []).map(s => s.chapterTitle || s.bookTitle).filter(Boolean).join('; ');
+      const row = el(`<div class="lang-dict-row">
+        <div class="lang-dict-head">
+          <span class="lang-term">${escapeHtml(e.term)}</span>
+          <span class="conf-badge type">${LANG_TYPE_LABELS[e.type] || e.type}</span>
+          <span class="conf-badge ${e.confidence}">${LANG_CONF_LABELS[e.confidence]}</span>
+          <button class="btn small danger lang-del" title="Удалить из словаря"><span class="icon" data-icon="trash"></span></button>
+        </div>
+        <div class="lang-translation">${escapeHtml(e.translation)}</div>
+        ${e.note ? `<div class="disc-meta" style="margin:4px 0 0">${escapeHtml(e.note)}</div>` : ''}
+        ${e.quote ? `<div class="lang-quote">«${escapeHtml(truncateText(e.quote, 180))}»</div>` : ''}
+        ${src ? `<div class="disc-meta" style="margin:2px 0 0">${escapeHtml(src)}</div>` : ''}
+      </div>`);
+      row.querySelector('.lang-del').addEventListener('click', () => {
+        showConfirmModal('Удалить запись?', `«${e.term}» будет удалено из словаря.`, () => {
+          removeLangEntry(e.id);
+          renderBook();
+        });
+      });
+      list.appendChild(row);
+    });
+    dictBlock.appendChild(list);
+  }
+  root.appendChild(dictBlock);
+
+  // --- Добавить вручную ---
+  const manualBlock = el(`<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="plus"></span>Добавить вручную</div></div>`);
+  const mTerm = el('<input type="text" class="lang-manual-term" placeholder="Слово или оборот">');
+  const mTrans = el('<input type="text" class="lang-manual-trans" placeholder="Перевод">');
+  const mType = el(`<select class="lang-manual-type">${LANG_TYPES.map(t => `<option value="${t}">${LANG_TYPE_LABELS[t]}</option>`).join('')}</select>`);
+  const mBtn = el('<button class="btn small primary">Добавить</button>');
+  const mRow = el('<div class="controls lang-manual-row"></div>');
+  mRow.appendChild(mTerm); mRow.appendChild(mTrans); mRow.appendChild(mType); mRow.appendChild(mBtn);
+  manualBlock.appendChild(mRow);
+  mBtn.addEventListener('click', () => {
+    const e = addLangEntry({
+      term: mTerm.value, translation: mTrans.value, type: mType.value, confidence: 'check',
+      bookId: book.id, bookTitle: book.title
+    });
+    if (!e) { notifyError('Введите слово или оборот.'); return; }
+    mTerm.value = ''; mTrans.value = '';
+    renderBook();
+  });
+  root.appendChild(manualBlock);
+
+  // --- Повторение и экспорт ---
+  const revBlock = el(`<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="layers"></span>Повторение карточек</div></div>`);
+  const scopeSel = el(`<select class="lang-scope">
+    <option value="book">по этой книге (${entries.length})</option>
+    <option value="all">весь словарь (${getLangDict().length})</option>
+  </select>`);
+  const scopeEntries = () => scopeSel.value === 'all' ? getLangDict() : langEntriesForBook(book.id);
+  const startBtn = el('<button class="btn small primary">Начать повторение</button>');
+  const ctl = el('<div class="controls"></div>');
+  ctl.appendChild(scopeSel);
+  ctl.appendChild(startBtn);
+  revBlock.appendChild(ctl);
+  const revWs = el('<div class="lang-review-ws"></div>');
+  revBlock.appendChild(revWs);
+  startBtn.addEventListener('click', () => {
+    const es = scopeEntries();
+    revWs.innerHTML = '';
+    if (!es.length) { revWs.appendChild(el('<p class="hint">Нет карточек для повторения — сначала добавьте слова в словарь.</p>')); return; }
+    revWs.appendChild(el(`<p class="hint">Переверните каждую карточку, чтобы проверить себя: ${es.length} шт.</p>`));
+    renderFlashcards(revWs, es.map(langEntryToCard), () => bumpCounter('langReviewed'));
+  });
+  const ankiBtn = el('<button class="btn small">Отправить в Anki</button>');
+  const ankiNote = el('<span class="ok-note"></span>');
+  ankiBtn.addEventListener('click', async () => {
+    const es = scopeEntries();
+    ankiBtn.disabled = true;
+    ankiNote.textContent = 'Отправка...';
+    ankiNote.style.color = 'var(--muted)';
+    try {
+      const result = await sendLangToAnki(es, 'Языковой инструктор');
+      const added = result.filter(x => x !== null).length;
+      const dupes = result.length - added;
+      ankiNote.textContent = `Добавлено в колоду «Языковой инструктор»: ${added}` + (dupes ? ` (дубликатов пропущено: ${dupes})` : '');
+      ankiNote.style.color = 'var(--good)';
+    } catch (e) {
+      ankiNote.textContent = e.message;
+      ankiNote.style.color = 'var(--bad)';
+      appLog('anki_error', e.message);
+    }
+    ankiBtn.disabled = false;
+  });
+  const tsvBtn = el('<button class="btn small">Экспорт для Anki (.txt)</button>');
+  tsvBtn.addEventListener('click', () => {
+    exportLangCardsForAnki(scopeEntries(), `anki-lang-${ankiTag(book.title)}.txt`);
+  });
+  const ankiRow = el('<div class="controls" style="margin-top:10px"></div>');
+  ankiRow.appendChild(ankiBtn);
+  ankiRow.appendChild(tsvBtn);
+  ankiRow.appendChild(ankiNote);
+  revBlock.appendChild(ankiRow);
+  root.appendChild(revBlock);
 }
 
 /* ---------- UI: глава (чтение, пояснения, тесты, чат) ---------- */
@@ -3109,11 +3529,24 @@ function renderReaderControls(bar, prose) {
   bar.appendChild(mk('⇤⇥', 'Шире колонка', () => { readerPrefs.width = readerPrefs.width + 6; }));
 }
 
-function attachExplainSelection(container, getSystemPrompt) {
-  const btn = el('<button class="btn small primary explain-btn hidden"><span class="icon" data-icon="chat"></span>Объяснить</button>');
-  container.appendChild(btn);
-  hydrateIcons(btn);
+/* Панель «выделил → действие». Без langCtx — одна кнопка «Объяснить» (старое поведение).
+   С langCtx = {book, chapter} — добавляются «Перевести» и «Разобрать слово»;
+   в режиме «Учусь» перевод сопровождается разбором оборотов и заметкой о контексте,
+   а внизу панели есть форма добавления слова в словарь. */
+function attachExplainSelection(container, getSystemPrompt, langCtx = null) {
+  const study = langCtx && langCtx.book.langMode === 'study';
+  const bar = el('<div class="explain-btn hidden"></div>');
+  bar.innerHTML = `
+    <button class="btn small primary act-explain"><span class="icon" data-icon="chat"></span>Объяснить</button>
+    ${langCtx ? '<button class="btn small act-translate">Перевести</button>' : ''}
+    ${langCtx && study ? '<button class="btn small act-analyze">Разобрать слово</button>' : ''}`;
+  container.appendChild(bar);
+  hydrateIcons(bar);
+  const btnExplain = bar.querySelector('.act-explain');
+  const btnTranslate = bar.querySelector('.act-translate');
+  const btnAnalyze = bar.querySelector('.act-analyze');
   let panel = null;
+  let lastQuote = '';
   container.addEventListener('mouseup', () => {
     setTimeout(() => {
       const sel = window.getSelection();
@@ -3121,41 +3554,115 @@ function attachExplainSelection(container, getSystemPrompt) {
       if (text.length > 15 && sel.rangeCount && container.contains(sel.anchorNode)) {
         const range = sel.getRangeAt(0).getBoundingClientRect();
         const cRect = container.getBoundingClientRect();
-        btn.style.top = (range.bottom - cRect.top + container.scrollTop + 6) + 'px';
-        btn.style.left = Math.max(0, range.left - cRect.left) + 'px';
-        btn.dataset.quote = text.slice(0, 2000);
-        btn.classList.remove('hidden');
+        bar.style.top = (range.bottom - cRect.top + container.scrollTop + 6) + 'px';
+        bar.style.left = Math.max(0, range.left - cRect.left) + 'px';
+        lastQuote = text.slice(0, 2000);
+        bar.classList.remove('hidden');
       } else {
-        btn.classList.add('hidden');
+        bar.classList.add('hidden');
       }
     }, 0);
   });
-  btn.addEventListener('click', async () => {
-    const quote = btn.dataset.quote || '';
-    btn.classList.add('hidden');
-    if (!quote) return;
+
+  const confidenceNote = 'Если утверждаешь нюанс значения, этимологию, регистр или частотность — начни такое предложение токеном ⟦verified⟧ (проверено по словарю), ⟦generated⟧ (типично, но не проверено) или ⟦check⟧ (спорно, требует проверки). Пиши на русском, в markdown.';
+
+  const openPanel = (title) => {
     if (panel) panel.remove();
     panel = el(`<div class="explain-panel">
-      <div class="explain-quote">${escapeHtml(truncateText(quote, 300))}</div>
-      <div class="explain-answer markdown">Объясняю...</div>
+      <div class="explain-quote">${escapeHtml(truncateText(lastQuote, 300))}</div>
+      <div class="explain-answer markdown">${escapeHtml(title)}...</div>
+      ${langCtx ? `<div class="explain-dict-row hidden">
+        <input type="text" class="dict-term" placeholder="Слово или оборот">
+        <select class="dict-type">${LANG_TYPES.map(t => `<option value="${t}">${LANG_TYPE_LABELS[t]}</option>`).join('')}</select>
+        <button class="btn small primary dict-add">В словарь</button>
+        <span class="ok-note dict-note"></span>
+      </div>` : ''}
     </div>`);
     container.appendChild(panel);
-    const ans = panel.querySelector('.explain-answer');
+    // панель добавляется в конец (потенциально длинного) контейнера —
+    // без прокрутки она окажется за пределами видимой области и клик выглядит «мёртвым»
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (langCtx) {
+      const row = panel.querySelector('.explain-dict-row');
+      row.classList.remove('hidden');
+      const termInput = row.querySelector('.dict-term');
+      const typeSel = row.querySelector('.dict-type');
+      const note = row.querySelector('.dict-note');
+      row.querySelector('.dict-add').addEventListener('click', () => {
+        const term = termInput.value.trim() || lastQuote.split(/\s+/).slice(0, 3).join(' ');
+        const e = addLangEntry({
+          term,
+          translation: study ? lastQuote : '',
+          type: typeSel.value, confidence: 'check',
+          quote: lastQuote,
+          bookId: langCtx.book.id, bookTitle: langCtx.book.title,
+          chapterId: langCtx.chapter.id, chapterTitle: langCtx.chapter.title
+        });
+        if (e) {
+          note.textContent = `«${e.term}» в словаре ✓`;
+          note.style.color = 'var(--good)';
+        }
+      });
+    }
+    return panel.querySelector('.explain-answer');
+  };
+
+  const run = async (buildPrompts, prefillTerm) => {
+    const quote = lastQuote;
+    bar.classList.add('hidden');
+    if (!quote) return;
+    const ans = openPanel('Работаю');
     try {
-      const reply = await callAI([
-        { role: 'system', content: getSystemPrompt() + ' Ученик выделил фрагмент книги и просит объяснить его простыми словами: разжуй, приведи примеры, свяжи с контекстом главы. Пиши на русском, в markdown.' },
-        { role: 'user', content: 'Фрагмент из книги:\n' + quote }
-      ], { role: 'chat', onChunk: p => { ans.innerHTML = md(p); } });
-      ans.innerHTML = md(reply);
+      const reply = await callAI(buildPrompts(quote), {
+        role: langCtx ? 'language' : 'chat',
+        onChunk: p => { ans.innerHTML = renderConfidenceBadges(md(p)); }
+      });
+      ans.innerHTML = renderConfidenceBadges(md(reply));
+      if (langCtx && prefillTerm) {
+        const ti = panel.querySelector('.dict-term');
+        if (ti && !ti.value) ti.value = prefillTerm(quote);
+      }
     } catch (e) {
       ans.textContent = 'Ошибка: ' + e.message;
     }
-  });
+  };
+
+  btnExplain.addEventListener('click', () => run((quote) => [
+    { role: 'system', content: getSystemPrompt() + ' Ученик выделил фрагмент книги и просит объяснить его простыми словами: разжуй, приведи примеры, свяжи с контекстом главы. Пиши на русском, в markdown.' },
+    { role: 'user', content: 'Фрагмент из книги:\n' + quote }
+  ]));
+
+  if (btnTranslate) btnTranslate.addEventListener('click', () => run((quote) => [
+    {
+      role: 'system',
+      content: `Ты — переводчик с ${langCtx.book.lang} языка на русский. Переведи фрагмент художественной книги «${langCtx.book.title}», сохрани тон и атмосферу сцены. ` +
+        (study
+          ? 'Затем отдельным разделом разбери речевые обороты (почему переведено именно так, какие обороты работают, регистр, культурные отсылки) и добавь короткую заметку о контексте сцены. Не воспроизводи большие куски оригинала — только нужное для разбора. '
+          : 'Перевод и только перевод — без разбора, кратко. ') +
+        confidenceNote
+    },
+    { role: 'user', content: 'Фрагмент:\n' + quote }
+  ], q => q.split(/\s+/).slice(0, 5).join(' ')));
+
+  if (btnAnalyze) btnAnalyze.addEventListener('click', () => run((quote) => [
+    {
+      role: 'system',
+      content: `Ты — преподаватель ${langCtx.book.lang} языка. Ученик выделил слово или оборот — дай подробный разбор по шаблону: 1) значения; 2) коллокации и устойчивые сочетания; 3) регистр (разговорное/нейтральное/книжное); 4) частотность; 5) типичные ошибки русскоязычных с этим словом; 6) 2-3 примера употребления. ${confidenceNote}`
+    },
+    { role: 'user', content: 'Разбери: ' + quote }
+  ], q => q.length <= 60 ? q : q.split(/\s+/)[0]));
 }
 
 function renderQuizHolder(ws, book, holder, scopeTitle, getText, onResult) {
+  // тест не генерируем автоматически — только по нажатию кнопки (после прочтения)
+  ws.innerHTML = '';
+  const body = el('<div class="quiz-body"></div>');
+  const startBtn = el(`<button class="btn small primary">${holder.questions && holder.questions.length ? 'Пройти тест' : 'Сгенерировать тест'}</button>`);
+  ws.appendChild(startBtn);
+  ws.appendChild(body);
+
   const startQuiz = () => {
-    renderQuiz(ws, holder.questions, (correct, total) => {
+    renderQuiz(body, holder.questions, (correct, total) => {
       const p = Math.round(correct / total * 100);
       holder.attempts = (holder.attempts || 0) + 1;
       holder.best = Math.max(holder.best || 0, p);
@@ -3167,22 +3674,26 @@ function renderQuizHolder(ws, book, holder, scopeTitle, getText, onResult) {
       showConfirmModal('Новые вопросы?', 'Текущий тест будет заменён новой генерацией (лучший результат сохранится).', async () => {
         holder.questions = null;
         saveBook(book);
-        ws.innerHTML = '';
-        await renderQuizHolder(ws, book, holder, scopeTitle, getText, onResult);
+        body.innerHTML = '';
+        startBtn.textContent = 'Сгенерировать тест';
+        ws.prepend(startBtn);
+        regenBtn.remove();
       });
     });
-    ws.appendChild(regenBtn);
+    body.appendChild(regenBtn);
   };
-  if (holder.questions && holder.questions.length) { startQuiz(); return; }
-  (async () => {
+
+  startBtn.addEventListener('click', async () => {
+    startBtn.remove();
+    if (holder.questions && holder.questions.length) { startQuiz(); return; }
     showLoader('Генерирую тест...');
     try {
       holder.questions = await genBookQuiz(book, scopeTitle, await getText(), BOOK_QUIZ_QUESTIONS);
       saveBook(book);
       hideLoader();
       startQuiz();
-    } catch (e) { hideLoader(); showError(ws, e); }
-  })();
+    } catch (e) { hideLoader(); showError(body, e); ws.prepend(startBtn); }
+  });
 }
 
 async function renderChapter(root, book) {
@@ -3199,7 +3710,7 @@ async function renderChapter(root, book) {
   root.appendChild(back);
 
   root.appendChild(el(`<h1>${escapeHtml(ch.title)}</h1>`));
-  root.appendChild(el(`<p class="hint">${escapeHtml(book.title)} · чтобы закрыть главу, пройдите тест на ${BOOK_PASS_RATIO}%+. Выделите непонятный фрагмент текста и нажмите «Объяснить» — или спросите в чате внизу.</p>`));
+  root.appendChild(el(`<p class="hint">${escapeHtml(book.title)} · чтобы закрыть главу, пройдите тест на ${BOOK_PASS_RATIO}%+. Выделите непонятный фрагмент текста и нажмите «Объяснить»${book.lang ? ' или «Перевести»' + (book.langMode === 'study' ? ', а одно слово можно «Разобрать» и отправить в словарь' : '') : ''} — или спросите в чате внизу.</p>`));
 
   // Разделы главы
   if (ch.sections.length) {
@@ -3214,15 +3725,25 @@ async function renderChapter(root, book) {
         <button class="btn small section-quiz-btn">Тест по разделу</button>
       </div>`);
       const ws = el('<div class="quiz-workspace hidden"></div>');
-      row.querySelector('.section-quiz-btn').addEventListener('click', () => {
+      const quizBtn = row.querySelector('.section-quiz-btn');
+      quizBtn.addEventListener('click', () => {
+        // повторный клик сворачивает блок теста
+        if (!ws.classList.contains('hidden')) {
+          ws.classList.add('hidden');
+          quizBtn.textContent = 'Тест по разделу';
+          return;
+        }
+        quizBtn.textContent = 'Свернуть тест';
         ws.classList.remove('hidden');
-        ws.innerHTML = '';
-        renderQuizHolder(ws, book, s, `раздел «${s.title}» главы «${ch.title}»`, async () => {
-          const fresh = await bookTextStore.get('book_' + book.id);
-          return fresh && fresh.chapters[idx] && fresh.chapters[idx].sections[si] ? fresh.chapters[idx].sections[si].text : chText;
-        }, () => {
-          setTimeout(() => { if (current.type === 'book') renderBook(); }, 1500);
-        });
+        if (!ws.dataset.built) {
+          ws.dataset.built = '1';
+          renderQuizHolder(ws, book, s, `раздел «${s.title}» главы «${ch.title}»`, async () => {
+            const fresh = await bookTextStore.get('book_' + book.id);
+            return fresh && fresh.chapters[idx] && fresh.chapters[idx].sections[si] ? fresh.chapters[idx].sections[si].text : chText;
+          }, () => {
+            setTimeout(() => { if (current.type === 'book') renderBook(); }, 1500);
+          });
+        }
       });
       secBlock.appendChild(row);
       secBlock.appendChild(ws);
@@ -3279,9 +3800,9 @@ async function renderChapter(root, book) {
   }
   if (pdfArea) {
     // «Объяснить» должно работать и в оригинале страниц
-    attachExplainSelection(pdfArea, getSys);
+    attachExplainSelection(pdfArea, getSys, book.lang ? { book, chapter: ch } : null);
   }
-  attachExplainSelection(readArea, getSys);
+  attachExplainSelection(readArea, getSys, book.lang ? { book, chapter: ch } : null);
   root.appendChild(readBlock);
 
   // Тест по главе
@@ -3375,6 +3896,7 @@ async function exportBackup() {
     achievements: getAch(),
     books: store_books.list,
     bookTexts,
+    langDict: getLangDict(),
     practiceSessions: store_practice.sessions,
     projects: store_projects.list,
     api: { baseUrl: settings.baseUrl, model: settings.model, roles } // ключ API не экспортируется
@@ -3405,6 +3927,7 @@ async function importBackup(data) {
   }
   if (data.practiceSessions) store_practice.sessions = data.practiceSessions;
   if (data.projects) store_projects.list = data.projects;
+  if (Array.isArray(data.langDict)) store_lang.entries = data.langDict;
   if (data.api && typeof data.api === 'object') {
     if (data.api.baseUrl) localStorage.setItem('api_baseurl', String(data.api.baseUrl));
     if (data.api.model) localStorage.setItem('api_model', String(data.api.model));
@@ -3453,7 +3976,8 @@ function renderAppearanceControls() {
     accentRow.appendChild(dot);
   }
   const picker = el(`<input type="color" class="accent-picker" title="Свой цвет акцента" value="${curAccent || '#6c8cff'}">`);
-  picker.addEventListener('input', () => { localStorage.setItem('ui_accent', picker.value); applyAppearance(); renderAppearanceControls(); });
+  // только change: событие input пересоздаёт элемент во время выбора и рушит диалог выбора цвета
+  picker.addEventListener('change', () => { localStorage.setItem('ui_accent', picker.value); applyAppearance(); renderAppearanceControls(); });
   accentRow.appendChild(picker);
   const fontSel = document.getElementById('ui-font');
   fontSel.value = localStorage.getItem('ui_font') || 'default';
@@ -3605,6 +4129,78 @@ document.getElementById('logs-download').addEventListener('click', () => {
 });
 renderLogs();
 
+/* ---------- Обновление приложения (страница настроек) ---------- */
+const UPDATE_REPO_URL = 'https://raw.githubusercontent.com/ZerHI-TI/AI-tutor/main/package.json';
+
+function parseVersion(v) {
+  return (String(v || '').match(/\d+/g) || [0]).slice(0, 3).map(Number);
+}
+function compareVersions(a, b) {
+  const pa = parseVersion(a), pb = parseVersion(b);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+(async () => {
+  const verEl = document.getElementById('update-version');
+  const msgEl = document.getElementById('update-msg');
+  const checkBtn = document.getElementById('update-check');
+  const runBtn = document.getElementById('update-run');
+  const setMsg = (text, cls) => { msgEl.textContent = text; msgEl.className = 'settings-msg' + (cls ? ' ' + cls : ''); };
+
+  if (!window.tutor) {
+    verEl.textContent = 'Обновление доступно только в Electron-приложении.';
+    checkBtn.classList.add('hidden');
+    return;
+  }
+
+  let current = null;
+  try {
+    const info = await window.tutor.appInfo();
+    current = info.version;
+    verEl.textContent = `Текущая версия: ${info.version}` + (info.commit ? ` (${info.commit})` : '');
+  } catch (e) {
+    verEl.textContent = 'Не удалось определить версию.';
+  }
+
+  let remote = null;
+  checkBtn.addEventListener('click', async () => {
+    setMsg('Проверяю наличие обновлений...');
+    checkBtn.disabled = true;
+    try {
+      const res = await fetch(UPDATE_REPO_URL + '?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      remote = (await res.json()).version;
+      if (current && remote && compareVersions(remote, current) > 0) {
+        setMsg(`Доступна новая версия: ${remote}.`, 'ok');
+        runBtn.classList.remove('hidden');
+      } else {
+        setMsg('У вас последняя версия.');
+        runBtn.classList.add('hidden');
+      }
+    } catch (e) {
+      setMsg('Не удалось проверить обновления: ' + e.message, 'err');
+    }
+    checkBtn.disabled = false;
+  });
+
+  runBtn.addEventListener('click', async () => {
+    setMsg('Скачиваю обновление... Приложение перезапустится автоматически.');
+    runBtn.disabled = true;
+    try {
+      const r = await window.tutor.updateApp();
+      if (!r.ok) { setMsg('Ошибка обновления: ' + (r.error || ''), 'err'); runBtn.disabled = false; }
+      else if (!r.updated) { setMsg('Уже последняя версия.'); runBtn.disabled = false; }
+    } catch (e) {
+      setMsg('Ошибка обновления: ' + e.message, 'err');
+      runBtn.disabled = false;
+    }
+  });
+})();
+
 /* ================= Практика =================
    Генерация заданий по темам из тематических ачивок + по свободному запросу. */
 const store_practice = {
@@ -3618,8 +4214,9 @@ function practiceTopics() {
   const topics = [];
   for (const [discId, t] of Object.entries(s.thematic)) {
     const disc = getDiscipline(discId);
+    if (!disc) continue; // дисциплина удалена — тема не предлагается
     for (const th of (t.themes || [])) {
-      topics.push({ discId, discName: disc ? disc.name : 'Дисциплина', title: th.title, xp: th.xp });
+      topics.push({ discId, discName: disc.name, title: th.title, xp: th.xp });
     }
   }
   return topics;
@@ -3684,7 +4281,7 @@ function renderPractice() {
       const session = { id: 'ps' + Date.now(), topic, discId: selected ? selected.discId : null, tasks, date: Date.now() };
       const sessions = store_practice.sessions;
       sessions.unshift(session);
-      store_practice.sessions = sessions.slice(0, 10);
+      store_practice.sessions = sessions.slice(0, 50);
       let countedAccepted = tasks.filter(t => t.accepted).length;
       const ctx = {
         onChange: () => {
@@ -3705,36 +4302,101 @@ function renderPractice() {
     } catch (e) { hideLoader(); showError(area, e); }
   });
 
-  // История сессий + восстановление последней сессии с заданиями
+  // Последняя сессия открывается сразу, чтобы работа не терялась;
+  // ниже — все задания, сгруппированные по темам: накапливаются между сессиями.
   const sessions = store_practice.sessions;
-  if (sessions.length) {
-    const hist = el('<div class="dash-block" style="margin-top:24px"><div class="dash-block-title"><span class="icon" data-icon="journal"></span>Недавние сессии</div></div>');
-    for (const s of sessions.slice(0, 5)) {
-      const accepted = s.tasks.filter(t => t.accepted).length;
-      hist.appendChild(el(`<div class="journal-entry"><strong>${fmtDate(s.date)}</strong> — ${escapeHtml(s.topic)} · ${accepted}/${s.tasks.length} принято</div>`));
-    }
-    root.appendChild(hist);
-
-    // последняя сессия с заданиями — открываем сразу, чтобы работа не терялась
-    const last = sessions.find(s => s.tasks && s.tasks.length);
-    if (last) {
-      area.appendChild(el(`<h3 style="margin-top:20px">${escapeHtml(last.topic)}</h3>`));
-      const listBox = el('<div class="tasks-list"></div>');
-      area.appendChild(listBox);
-      let countedAccepted = last.tasks.filter(t => t.accepted).length;
-      const ctx = {
-        onChange: () => {
-          const ss = store_practice.sessions;
-          const i = ss.findIndex(x => x.id === last.id);
-          if (i >= 0) { ss[i] = last; store_practice.sessions = ss; }
-          const now = last.tasks.filter(t => t.accepted).length;
-          if (last.discId && now > countedAccepted) {
-            addThemeXP(last.discId, 'all', now - countedAccepted, 'practice');
-            countedAccepted = now;
-          }
+  const withTasks = sessions.filter(s => s.tasks && s.tasks.length);
+  if (withTasks.length) {
+    const last = withTasks[0];
+    area.appendChild(el(`<h3 style="margin-top:20px">${escapeHtml(last.topic)}</h3>`));
+    const listBox = el('<div class="tasks-list"></div>');
+    area.appendChild(listBox);
+    let countedAccepted = last.tasks.filter(t => t.accepted).length;
+    const ctx = {
+      onChange: () => {
+        const ss = store_practice.sessions;
+        const i = ss.findIndex(x => x.id === last.id);
+        if (i >= 0) { ss[i] = last; store_practice.sessions = ss; }
+        const now = last.tasks.filter(t => t.accepted).length;
+        if (last.discId && now > countedAccepted) {
+          addThemeXP(last.discId, 'all', now - countedAccepted, 'practice');
+          countedAccepted = now;
         }
-      };
-      renderTasks(listBox, last.tasks, 0, ctx);
+      }
+    };
+    renderTasks(listBox, last.tasks, 0, ctx);
+
+    // группировка по темам (без самой свежей сессии — она уже открыта выше)
+    const groups = new Map();
+    for (const s of withTasks.slice(1)) {
+      const key = String(s.topic || '').trim().toLowerCase();
+      if (!groups.has(key)) groups.set(key, { topic: s.topic, discId: s.discId, sessions: [] });
+      groups.get(key).sessions.push(s);
+    }
+    if (groups.size) {
+      const hist = el('<div class="dash-block" style="margin-top:24px"><div class="dash-block-title"><span class="icon" data-icon="journal"></span>Задания по темам</div></div>');
+      for (const g of groups.values()) {
+        const allTasks = g.sessions.flatMap(s => s.tasks);
+        const accepted = allTasks.filter(t => t.accepted).length;
+        const headRow = el(`<div class="practice-group-head">
+          <h3>${escapeHtml(g.topic)}</h3>
+          <span class="disc-meta" style="margin:0">принято ИИ: ${accepted} из ${allTasks.length}</span>
+          <button class="btn small">Ещё 5 заданий</button>
+        </div>`);
+        hist.appendChild(headRow);
+        const gList = el('<div class="tasks-list"></div>');
+        hist.appendChild(gList);
+        // XP: начисляем разницу принятых ответов по всем сессиям группы
+        const counted = new Map(g.sessions.map(s => [s.id, s.tasks.filter(t => t.accepted).length]));
+        const gCtx = {
+          onChange: () => {
+            const ss = store_practice.sessions;
+            for (const s of g.sessions) {
+              const i = ss.findIndex(x => x.id === s.id);
+              if (i >= 0) ss[i] = s;
+            }
+            store_practice.sessions = ss;
+            if (g.discId) {
+              const nowTotal = g.sessions.reduce((a, s) => a + s.tasks.filter(t => t.accepted).length, 0);
+              const countedTotal = [...counted.values()].reduce((a, b) => a + b, 0);
+              if (nowTotal > countedTotal) {
+                addThemeXP(g.discId, 'all', nowTotal - countedTotal, 'practice');
+                for (const s of g.sessions) counted.set(s.id, s.tasks.filter(t => t.accepted).length);
+              }
+            }
+          }
+        };
+        renderTasks(gList, allTasks, 0, gCtx);
+
+        // догенерация: новые задания дописываются в группу и накапливаются
+        const moreBtn = headRow.querySelector('button');
+        moreBtn.addEventListener('click', async () => {
+          moreBtn.disabled = true;
+          moreBtn.textContent = 'Генерирую...';
+          try {
+            const asked = allTasks.map(t => String(t.question));
+            const data = await genJSON(
+              'Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"..."}]} без пояснений. Пиши на русском.',
+              `Составь ровно 5 новых практических заданий по теме «${g.topic}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Не повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.`,
+              'tasks'
+            );
+            const norm = q => String(q).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+            const fresh = validateTasks(data).filter(t => !asked.some(a => norm(a) === norm(t.question)));
+            if (!fresh.length) throw new Error('Модель вернула только дубли уже созданных заданий. Попробуйте ещё раз.');
+            const target = g.sessions[0];
+            target.tasks.push(...fresh);
+            const ss = store_practice.sessions;
+            const i = ss.findIndex(x => x.id === target.id);
+            if (i >= 0) { ss[i] = target; store_practice.sessions = ss; }
+            renderPractice();
+          } catch (e) {
+            showError(hist, e);
+            moreBtn.disabled = false;
+            moreBtn.textContent = 'Ещё 5 заданий';
+          }
+        });
+      }
+      root.appendChild(hist);
     }
   }
   hydrateIcons(root);
@@ -3815,7 +4477,11 @@ function renderProject() {
   const p = getProject(current.projectId);
   if (!p) { navigate('projects'); return; }
 
-  const head = el(`<h1><span class="icon" data-icon="layers"></span>${escapeHtml(p.name)}</h1>`);
+  const head = el(`<div class="project-head">
+    <button class="btn small project-back"><span class="icon" data-icon="chevron" style="transform:rotate(180deg)"></span>К списку проектов</button>
+    <h1 class="project-title"><span class="icon" data-icon="layers"></span>${escapeHtml(p.name)}</h1>
+  </div>`);
+  head.querySelector('.project-back').addEventListener('click', () => navigate('projects'));
   root.appendChild(head);
   root.appendChild(el(`<p class="hint">${escapeHtml(p.desc)}</p>`));
 
@@ -3983,9 +4649,10 @@ function renderProject() {
     if (p.done) root.appendChild(el('<p class="ok-note">Проект завершён — поздравляем!</p>'));
   }
 
-  // Чат ментора по проекту
-  root.appendChild(el('<div class="dash-block" style="margin-top:20px"><div class="dash-block-title"><span class="icon" data-icon="chat"></span>Чат ментора</div></div>'));
-  const box = el('<div class="chat-messages" style="max-height:40vh"></div>');
+  // Чат ментора по проекту — на всю оставшуюся высоту экрана
+  const chatBlock = el('<div class="dash-block project-chat-fill" style="margin-top:20px"><div class="dash-block-title"><span class="icon" data-icon="chat"></span>Чат ментора</div></div>');
+  root.appendChild(chatBlock);
+  const box = el('<div class="chat-messages"></div>');
   const addMsg = (text, who) => {
     const m = el(`<div class="msg ${who}${who === 'ai' ? ' markdown' : ''}"></div>`);
     if (who === 'ai') m.innerHTML = md(text); else m.textContent = text;
@@ -3995,13 +4662,13 @@ function renderProject() {
   };
   for (const m of p.chat) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
   if (!p.chat.length) addMsg('Задавайте вопросы по проекту — помогу с любым шагом.', 'ai');
-  root.appendChild(box);
+  chatBlock.appendChild(box);
 
   const row = el(`<div class="chat-input-row">
     <input id="pj-chat-input" type="text" placeholder="Вопрос по проекту...">
     <button id="pj-chat-send" class="btn primary"><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
-  root.appendChild(row);
+  chatBlock.appendChild(row);
 
   const input = row.querySelector('#pj-chat-input');
   async function send() {

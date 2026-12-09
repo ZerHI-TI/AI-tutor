@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src *">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src *; img-src 'self' data: blob:">
   <title>AI-тьютор</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -120,6 +120,17 @@
           <h3>Распределение моделей по задачам</h3>
           <p class="hint">Разным задачам — разные модели. Например: длинные материалы — модели с большим лимитом вывода, тесты — модели с надёжным JSON. Пустое поле = основная модель. Лимит токенов: пусто = стандартный для роли.</p>
           <div id="roles-form"></div>
+        </div>
+
+        <div class="settings-group" style="margin-top:24px;max-width:540px">
+          <h3>Обновление приложения</h3>
+          <p class="hint">Приложение обновляется из репозитория GitHub: проверка версии, при необходимости — скачивание изменений и перезапуск.</p>
+          <div class="controls" style="margin-bottom:0">
+            <span id="update-version" class="hint" style="margin:0"></span>
+            <button id="update-check" class="btn small">Проверить обновления</button>
+            <button id="update-run" class="btn small primary hidden">Обновить и перезапустить</button>
+          </div>
+          <div id="update-msg" class="settings-msg"></div>
         </div>
 
         <div class="settings-group" style="margin-top:24px;max-width:540px">
