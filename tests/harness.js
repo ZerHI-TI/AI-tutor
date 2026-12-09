@@ -24,7 +24,7 @@ const EXPORTED = [
   'renderBooks', 'renderBook', 'BOOK_PASS_RATIO',
   'segmentToChapter', 'mergeAuxChapters', 'buildChaptersFromGroups', 'aiStructureBook',
   'reflowText', 'stripRunningLines', 'looksLikeCode', 'readerPrefs',
-  'collapseSpacedLetters', 'textForAI'
+  'collapseSpacedLetters', 'textForAI', 'findPageRange',
 ];
 
 function createApp(fetchImpl) {

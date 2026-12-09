@@ -1263,3 +1263,18 @@ test('ачивка «Щёлкунчик» за 100 кликов по логот�
   logo.click();
   assert.ok(app.getAch().unlocked.clicker);
 });
+
+test('findPageRange: диапазон страниц по фрагменту текста', () => {
+  const { app } = createApp();
+  const pages = [
+    'Введение\nАлгоритмы это основа.',
+    'Глава 1. Сортировка\nВставками метод простой. Продолжение темы.',
+    'Окончание вставками и выводы.'
+  ];
+  const r = app.findPageRange('Сортировка\nВставками метод простой. Продолжение темы.\nОкончание вставками', pages);
+  assert.strictEqual(r.pageStart, 1);
+  assert.strictEqual(r.pageEnd, 2);
+  // не найдено — пустой объект, без ошибок
+  const miss = app.findPageRange('совершенно другой текст не из книги ' + 'x'.repeat(200), pages);
+  assert.strictEqual(Object.keys(miss).length, 0);
+});

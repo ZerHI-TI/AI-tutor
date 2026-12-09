@@ -2219,6 +2219,7 @@ const bookTextStore = {
 function deleteBook(id) {
   store_books.list = store_books.list.filter(b => b.id !== id);
   bookTextStore.del('book_' + id);
+  bookTextStore.del('pdf_' + id);
 }
 
 /* ---------- Парсинг файлов ---------- */
@@ -2503,6 +2504,29 @@ async function extractPageImages(page, maxImagesPerPage = 6) {
   return out;
 }
 
+/* Диапазон страниц PDF для фрагмента: ищем первую и последнюю строки текста по страницам */
+function findPageRange(text, pages) {
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const lines = String(text || '').split('\n').map(norm).filter(l => l.length >= 12);
+  const first = (lines[0] || '').slice(0, 60);
+  const last = (lines[lines.length - 1] || '').slice(-60);
+  let start = null, end = null;
+  if (first) {
+    for (let i = 0; i < pages.length; i++) {
+      if (norm(pages[i]).includes(first)) { start = i; break; }
+    }
+  }
+  if (last && last !== first) {
+    for (let i = pages.length - 1; i >= 0; i--) {
+      if (norm(pages[i]).includes(last)) { end = i; break; }
+    }
+  }
+  if (start == null && end == null) return {};
+  if (start == null) start = end;
+  if (end == null) end = start;
+  return end >= start ? { pageStart: start, pageEnd: end } : {};
+}
+
 async function parsePdf(arrayBuffer, onProgress) {
   if (typeof pdfjsLib === 'undefined') throw new Error('Библиотека pdf.js не загружена.');
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js';
@@ -2555,7 +2579,7 @@ async function pdfOutlineSegments(pdf, pages) {
       const end = k + 1 < withPages.length ? Math.max(withPages[k + 1].page, page + 1) : endPage;
       const text = pages.slice(page, end).join('\n\n').trim();
       if (text.length < 200) continue;
-      out.push({ title: it.title.trim().slice(0, 120), text, kids: it.items || [], endPage: end });
+      out.push({ title: it.title.trim().slice(0, 120), text, kids: it.items || [], endPage: end, pageStart: page, pageEnd: end });
     }
     return out;
   };
@@ -2587,6 +2611,8 @@ function segmentToChapter(seg) {
   return {
     title: seg.title,
     text: seg.text,
+    pageStart: seg.pageStart,
+    pageEnd: seg.pageEnd,
     sections: seg.children && seg.children.length >= 2
       ? seg.children.map(c => ({ title: c.title, text: c.text }))
       : splitIntoSections(seg.title, seg.text)
@@ -2629,7 +2655,10 @@ function buildChaptersFromGroups(segments, data) {
     const sections = segs.length > 1
       ? segs.map(s => ({ title: s.title, text: s.text }))
       : segmentToChapter(segs[0]).sections;
-    chapters.push({ title: asStr(g.title) || segs[0].title, text, sections });
+    chapters.push({
+      title: asStr(g.title) || segs[0].title, text, sections,
+      pageStart: segs[0].pageStart, pageEnd: segs[segs.length - 1].pageEnd
+    });
   }
   // модель потеряла много фрагментов — не доверяем разбивке
   if (chapters.length < 2 || used.size < Math.ceil(n * 0.7)) return null;
@@ -2656,7 +2685,7 @@ async function parseBookFile(file, onProgress) {
   const buf = await file.arrayBuffer();
   const baseName = file.name.replace(/\.[^.]+$/, '');
 
-  let title = baseName, segments = null;
+  let title = baseName, segments = null, pdfPages = null, pdfData = null;
   if (ext === 'txt' || ext === 'md') {
     segments = detectStructure(decodeTextFile(buf)).map(c => ({ title: c.title, text: c.text, children: c.sections }));
   } else if (ext === 'epub') {
@@ -2665,7 +2694,11 @@ async function parseBookFile(file, onProgress) {
     segments = r.chapters.map(c => ({ title: c.title, text: c.text, children: c.sections }));
   } else if (ext === 'pdf') {
     const r = await parsePdf(buf, onProgress);
+    pdfPages = r.pages;
+    pdfData = buf; // исходный PDF — для просмотра страниц в оригинале
     segments = r.segments || detectStructure(r.pages.join('\n\n')).map(c => ({ title: c.title, text: c.text, children: c.sections }));
+    // эвристическая разбивка без оглавления — ищем диапазоны страниц по тексту
+    if (!r.segments) for (const s of segments) Object.assign(s, findPageRange(s.text, r.pages));
   } else {
     throw new Error('Неподдерживаемый формат. Загрузите файл .txt, .pdf или .epub');
   }
@@ -2690,7 +2723,7 @@ async function parseBookFile(file, onProgress) {
     notifyError('ИИ-структурирование не сработало (' + e.message + ') — использована автоматическая разбивка.');
   }
   if (!chapters) chapters = mergeAuxChapters(segments.map(segmentToChapter));
-  return { title, format: ext, chapters };
+  return { title, format: ext, chapters, pdfData, pdfPageCount: pdfPages ? pdfPages.length : 0 };
 }
 
 /* ---------- Логика разбора ---------- */
@@ -2827,10 +2860,14 @@ function renderStructureEditor(root) {
       title: pb.title,
       format: pb.format,
       createdAt: Date.now(),
+      hasPdf: !!pb.pdfData,
+      pdfPageCount: pb.pdfPageCount || 0,
       chapters: pb.chapters.map((c, i) => ({
         id: 'ch' + i,
         title: c.title,
         status: 'unread',
+        pageStart: c.pageStart != null ? c.pageStart : null,
+        pageEnd: c.pageEnd != null ? c.pageEnd : null,
         quiz: null,
         sections: (c.sections || []).map((s, j) => ({ id: 'ch' + i + 's' + j, title: s.title, quiz: null }))
       })),
@@ -2842,6 +2879,7 @@ function renderStructureEditor(root) {
       await bookTextStore.set('book_' + book.id, {
         chapters: pb.chapters.map(c => ({ text: c.text, sections: (c.sections || []).map(s => ({ text: s.text })) }))
       });
+      if (pb.pdfData) await bookTextStore.set('pdf_' + book.id, pb.pdfData);
     } catch (e) {
       appLog('idb_error', 'сохранение текста книги: ' + e.message);
       notifyError('Не удалось сохранить текст книги: ' + e.message);
@@ -2962,6 +3000,55 @@ const readerPrefs = {
   get width() { return Math.min(110, Math.max(50, +localStorage.getItem('reader_width') || 72)); },
   set width(v) { localStorage.setItem('reader_width', String(v)); }
 };
+
+/* Просмотр оригинальных страниц PDF через pdf.js:
+   страница рендерится на canvas, поверх — прозрачный выделяемый текстовый слой,
+   чтобы работало «выделил → Объяснить». */
+async function renderPdfPages(container, book, ch) {
+  const buf = await bookTextStore.get('pdf_' + book.id);
+  if (!buf) throw new Error('Файл PDF не найден в хранилище. Удалите книгу и загрузите её заново.');
+  if (typeof pdfjsLib === 'undefined') throw new Error('Библиотека pdf.js не загружена.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js';
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  let from = ch.pageStart != null ? ch.pageStart : 0;
+  let to = ch.pageEnd != null ? ch.pageEnd : pdf.numPages - 1;
+  from = Math.max(0, Math.min(from, pdf.numPages - 1));
+  to = Math.max(from, Math.min(to, pdf.numPages - 1));
+  if (to - from > 60) to = from + 60; // не рендерим полкниги сразу
+  container.innerHTML = '';
+  for (let p = from; p <= to; p++) {
+    const page = await pdf.getPage(p + 1);
+    const scale = 1.5;
+    const viewport = page.getViewport({ scale });
+    const wrap = el('<div class="pdf-page"></div>');
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    canvas.className = 'pdf-canvas';
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    wrap.appendChild(canvas);
+    // текстовый слой: реальный, но прозрачный текст — выделение работает
+    const tc = await page.getTextContent();
+    const layer = el('<div class="pdf-text-layer"></div>');
+    layer.style.width = viewport.width + 'px';
+    layer.style.height = viewport.height + 'px';
+    for (const it of tc.items) {
+      const tx = it.transform;
+      const [vx, vy] = viewport.convertToViewportPoint(tx[4], tx[5]);
+      const fontSize = Math.hypot(tx[2], tx[3]) || 10;
+      const span = document.createElement('span');
+      span.textContent = it.str;
+      span.style.left = vx + 'px';
+      span.style.top = vy + 'px';
+      span.style.fontSize = (fontSize * scale * 1.05) + 'px';
+      if (Math.abs(tx[1]) > 0.001) span.style.transform = `rotate(${Math.atan2(tx[1], tx[0])}rad)`;
+      layer.appendChild(span);
+    }
+    wrap.appendChild(layer);
+    wrap.appendChild(el(`<div class="pdf-pagenum">стр. ${p + 1} / ${pdf.numPages}</div>`));
+    container.appendChild(wrap);
+  }
+}
 
 function renderChapterText(container, text) {
   const prose = el('<div class="markdown book-prose"></div>');
@@ -3109,17 +3196,56 @@ async function renderChapter(root, book) {
     root.appendChild(secBlock);
   }
 
-  // Текст главы
+  // Текст главы (или оригинальные страницы PDF)
   const readBlock = el('<div class="dash-block chapter-text-block"><div class="dash-block-title"><span class="icon" data-icon="book"></span>Текст главы</div></div>');
   const readArea = el('<div class="chapter-text"></div>');
   let prose = null;
+  let pdfArea = null;
+  if (book.hasPdf) {
+    // переключатель: извлечённый текст / оригинал страниц
+    const toggle = el(`<div class="controls" style="margin-bottom:10px">
+      <button class="btn small mode-text primary">Текст</button>
+      <button class="btn small mode-pdf">Оригинал страниц</button>
+    </div>`);
+    readBlock.appendChild(toggle);
+    const bText = toggle.querySelector('.mode-text');
+    const bPdf = toggle.querySelector('.mode-pdf');
+    pdfArea = el('<div class="pdf-pages hidden"></div>');
+    let pdfLoaded = false;
+    const showText = () => {
+      bText.classList.add('primary'); bPdf.classList.remove('primary');
+      if (prose) prose.classList.remove('hidden');
+      pdfArea.classList.add('hidden');
+    };
+    const showPdf = async () => {
+      bPdf.classList.add('primary'); bText.classList.remove('primary');
+      if (prose) prose.classList.add('hidden');
+      pdfArea.classList.remove('hidden');
+      if (pdfLoaded) return;
+      pdfArea.appendChild(el('<p class="hint">Загружаю страницы...</p>'));
+      try {
+        await renderPdfPages(pdfArea, book, ch);
+        pdfLoaded = true;
+      } catch (e) {
+        pdfArea.innerHTML = '';
+        showError(pdfArea, e);
+      }
+    };
+    bText.addEventListener('click', showText);
+    bPdf.addEventListener('click', showPdf);
+  }
   if (chText) prose = renderChapterText(readArea, chText);
   else readArea.appendChild(el('<p class="hint">Текст главы не найден (возможно, книга была импортирована без текста).</p>'));
   readBlock.appendChild(readArea);
+  if (pdfArea) readBlock.appendChild(pdfArea);
   if (prose) {
     const bar = el('<div class="reader-controls"></div>');
     renderReaderControls(bar, prose);
     readBlock.appendChild(bar);
+  }
+  if (pdfArea) {
+    // «Объяснить» должно работать и в оригинале страниц
+    attachExplainSelection(pdfArea, getSys);
   }
   attachExplainSelection(readArea, getSys);
   root.appendChild(readBlock);
@@ -3525,12 +3651,18 @@ function renderPractice() {
       const sessions = store_practice.sessions;
       sessions.unshift(session);
       store_practice.sessions = sessions.slice(0, 10);
+      let countedAccepted = tasks.filter(t => t.accepted).length;
       const ctx = {
         onChange: () => {
           const ss = store_practice.sessions;
           const i = ss.findIndex(x => x.id === session.id);
           if (i >= 0) { ss[i] = session; store_practice.sessions = ss; }
-          if (session.discId) addThemeXP(session.discId, 'all', 1, 'practice');
+          // XP за вновь принятые ИИ ответы
+          const now = tasks.filter(t => t.accepted).length;
+          if (session.discId && now > countedAccepted) {
+            addThemeXP(session.discId, 'all', now - countedAccepted, 'practice');
+            countedAccepted = now;
+          }
         }
       };
       hideLoader();
@@ -3539,7 +3671,7 @@ function renderPractice() {
     } catch (e) { hideLoader(); showError(area, e); }
   });
 
-  // История сессий
+  // История сессий + восстановление последней сессии с заданиями
   const sessions = store_practice.sessions;
   if (sessions.length) {
     const hist = el('<div class="dash-block" style="margin-top:24px"><div class="dash-block-title"><span class="icon" data-icon="journal"></span>Недавние сессии</div></div>');
@@ -3548,6 +3680,28 @@ function renderPractice() {
       hist.appendChild(el(`<div class="journal-entry"><strong>${fmtDate(s.date)}</strong> — ${escapeHtml(s.topic)} · ${accepted}/${s.tasks.length} принято</div>`));
     }
     root.appendChild(hist);
+
+    // последняя сессия с заданиями — открываем сразу, чтобы работа не терялась
+    const last = sessions.find(s => s.tasks && s.tasks.length);
+    if (last) {
+      area.appendChild(el(`<h3 style="margin-top:20px">${escapeHtml(last.topic)}</h3>`));
+      const listBox = el('<div class="tasks-list"></div>');
+      area.appendChild(listBox);
+      let countedAccepted = last.tasks.filter(t => t.accepted).length;
+      const ctx = {
+        onChange: () => {
+          const ss = store_practice.sessions;
+          const i = ss.findIndex(x => x.id === last.id);
+          if (i >= 0) { ss[i] = last; store_practice.sessions = ss; }
+          const now = last.tasks.filter(t => t.accepted).length;
+          if (last.discId && now > countedAccepted) {
+            addThemeXP(last.discId, 'all', now - countedAccepted, 'practice');
+            countedAccepted = now;
+          }
+        }
+      };
+      renderTasks(listBox, last.tasks, 0, ctx);
+    }
   }
   hydrateIcons(root);
 }
@@ -3669,8 +3823,12 @@ function renderProject() {
     p.steps.forEach((st, i) => {
       const row = el(`<div class="proj-step${st.done ? ' done' : ''}">
         <input type="checkbox" class="step-check"${st.done ? ' checked' : ''} title="Отметить шаг">
-        <div><div class="step-title"><strong>${i + 1}.</strong> ${escapeHtml(st.title)}</div>
-        ${st.hint ? `<div class="step-hint">${escapeHtml(st.hint)}</div>` : ''}</div>
+        <div style="flex:1">
+          <div class="step-title"><strong>${i + 1}.</strong> ${escapeHtml(st.title)}</div>
+          ${st.hint ? `<div class="step-hint">${escapeHtml(st.hint)}</div>` : ''}
+          <div class="proj-step-actions"></div>
+          <div class="proj-step-detail hidden"></div>
+        </div>
       </div>`);
       row.querySelector('.step-check').addEventListener('change', e => {
         st.done = e.target.checked;
@@ -3678,6 +3836,113 @@ function renderProject() {
         saveProject(p);
         renderProject();
       });
+
+      const actions = row.querySelector('.proj-step-actions');
+      const detail = row.querySelector('.proj-step-detail');
+      st.subtasks = st.subtasks || [];
+      st.notes = st.notes || '';
+      st.chat = st.chat || [];
+
+      const toggleBtn = el(`<button class="btn small">${st.subtasks.length || st.chat.length || st.notes ? 'Шаг ▾' : 'Детализировать шаг ▾'}</button>`);
+      actions.appendChild(toggleBtn);
+      toggleBtn.addEventListener('click', () => {
+        detail.classList.toggle('hidden');
+        toggleBtn.textContent = detail.classList.contains('hidden')
+          ? (st.subtasks.length || st.chat.length || st.notes ? 'Шаг ▸' : 'Детализировать шаг ▸')
+          : (st.subtasks.length || st.chat.length || st.notes ? 'Шаг ▾' : 'Детализировать шаг ▾');
+      });
+
+      /* --- содержимое детализации --- */
+      // 1. Подзадачи от ИИ
+      const subBox = el('<div class="proj-subtasks"></div>');
+      const renderSubtasks = () => {
+        subBox.innerHTML = '';
+        st.subtasks.forEach((sub, si) => {
+          const line = el(`<label class="check-row" style="font-size:13px">
+            <input type="checkbox" ${sub.done ? 'checked' : ''}> ${escapeHtml(sub.text)}
+          </label>`);
+          line.querySelector('input').addEventListener('change', e => {
+            sub.done = e.target.checked;
+            saveProject(p);
+          });
+          subBox.appendChild(line);
+        });
+      };
+      renderSubtasks();
+      const detailBtn = el('<button class="btn small" style="margin:6px 0">Разбить на подзадачи (ИИ)</button>');
+      detailBtn.addEventListener('click', async () => {
+        detailBtn.disabled = true;
+        detailBtn.textContent = 'Работаю...';
+        try {
+          const data = await genJSON(
+            'Ты — ментор по разработке. Отвечай ТОЛЬКО валидным JSON: {"subtasks":["короткая подзадача", "..."]}. 4-8 конкретных подзадач для этого шага, от простого к сложному. Пиши на русском.' +
+            (p.mentorMode ? ' Режим наставника: подзадачи должны вести ученика к самостоятельной реализации, без готового кода.' : ''),
+            `Проект: «${p.name}» (${p.desc}). Шаг проекта: «${st.title}» — ${st.hint || ''}. Разбей шаг на подзадачи.`,
+            'tasks'
+          );
+          const raw = Array.isArray(data && data.subtasks) ? data.subtasks : [];
+          st.subtasks = raw.map(asStr).filter(Boolean).map(text => ({ text, done: false }));
+          if (!st.subtasks.length) throw new Error('Модель вернула пустой список подзадач. Попробуйте ещё раз.');
+          saveProject(p);
+          renderSubtasks();
+        } catch (e) { showError(detail, e); }
+        detailBtn.disabled = false;
+        detailBtn.textContent = 'Разбить на подзадачи (ИИ)';
+      });
+      detail.appendChild(subBox);
+      detail.appendChild(detailBtn);
+
+      // 2. Заметки
+      detail.appendChild(el('<div class="disc-meta" style="margin:8px 0 4px">Заметки по шагу</div>'));
+      const notes = el('<textarea class="disc-textarea" placeholder="Свои мысли, ссылки, черновики..." maxlength="4000"></textarea>');
+      notes.value = st.notes;
+      notes.addEventListener('change', () => { st.notes = notes.value; saveProject(p); });
+      detail.appendChild(notes);
+
+      // 3. Чат по шагу
+      detail.appendChild(el('<div class="disc-meta" style="margin:12px 0 4px">Вопросы по этому шагу</div>'));
+      const stepBox = el('<div class="chat-messages" style="max-height:28vh"></div>');
+      const addStepMsg = (text, who) => {
+        const m = el(`<div class="msg ${who}${who === 'ai' ? ' markdown' : ''}"></div>`);
+        if (who === 'ai') m.innerHTML = md(text); else m.textContent = text;
+        stepBox.appendChild(m);
+        stepBox.scrollTop = stepBox.scrollHeight;
+        return m;
+      };
+      for (const m of st.chat) addStepMsg(m.content, m.role === 'user' ? 'user' : 'ai');
+      detail.appendChild(stepBox);
+      const stepRow = el(`<div class="chat-input-row">
+        <input type="text" placeholder="Вопрос по шагу «${escapeHtml(truncateText(st.title, 30))}»...">
+        <button class="btn small primary">Отправить</button>
+      </div>`);
+      detail.appendChild(stepRow);
+      const stepInput = stepRow.querySelector('input');
+      stepRow.querySelector('button').addEventListener('click', async () => {
+        const text = stepInput.value.trim();
+        if (!text) return;
+        stepInput.value = '';
+        addStepMsg(text, 'user');
+        st.chat.push({ role: 'user', content: text });
+        saveProject(p);
+        bumpCounter('messages');
+        const thinking = addStepMsg('Думаю...', 'ai');
+        let sys = `Ты — ментор по проекту «${p.name}» (${p.desc}). Конкретный шаг: «${st.title}» (${st.hint || 'без описания'}). Пиши на русском.`;
+        sys += p.mentorMode
+          ? '\nВАЖНО: режим наставника. НЕ пиши готовый код — только идеи, подход, объяснения и наводящие вопросы.'
+          : '\nМожешь приводить примеры кода с объяснениями.';
+        try {
+          const reply = await callAI([
+            { role: 'system', content: sys },
+            ...st.chat.slice(-20)
+          ], { role: 'chat', onChunk: part => { thinking.innerHTML = md(part); stepBox.scrollTop = stepBox.scrollHeight; } });
+          thinking.innerHTML = md(reply);
+          st.chat.push({ role: 'assistant', content: reply });
+          st.chat = st.chat.slice(-60);
+          saveProject(p);
+        } catch (e) { thinking.textContent = 'Ошибка: ' + e.message; }
+        stepBox.scrollTop = stepBox.scrollHeight;
+      });
+
       stepsBlock.appendChild(row);
     });
     root.appendChild(stepsBlock);
