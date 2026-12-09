@@ -2909,7 +2909,10 @@ function renderStructureEditor(root) {
       await bookTextStore.set('book_' + book.id, {
         chapters: pb.chapters.map(c => ({ text: c.text, sections: (c.sections || []).map(s => ({ text: s.text })) }))
       });
-      if (pb.pdfData) await bookTextStore.set('pdf_' + book.id, pb.pdfData);
+      if (pb.pdfData) {
+        if (pb.pdfData.byteLength > 0) await bookTextStore.set('pdf_' + book.id, pb.pdfData.slice(0));
+        else appLog('pdf_save_skip', 'буфер PDF пуст после разбора — просмотр оригинала будет недоступен');
+      }
     } catch (e) {
       appLog('idb_error', 'сохранение текста книги: ' + e.message);
       notifyError('Не удалось сохранить текст книги: ' + e.message);
