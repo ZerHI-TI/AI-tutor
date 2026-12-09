@@ -1,0 +1,132 @@
+'use strict';
+// Харнесс: поднимает renderer/index.html в jsdom и выполняет настоящий renderer/app.js
+// в изолированном VM-контексте с моком fetch.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { JSDOM } = require('jsdom');
+
+const EXPORTED = [
+  'parseJSON', 'md', 'escapeHtml', 'calcStreak', 'recordActivity', 'todayKey',
+  'store', 'settings', 'callAI', 'saveDiscipline', 'getDiscipline', 'addJournal',
+  'stepUnlocked', 'lessonSteps', 'renderQuiz', 'renderFlashcards', 'renderTasks',
+  'generatePlan', 'navigate', 'renderDashboard', 'DEFAULT_DISC_SETTINGS',
+  'genJSON', 'exportDiscipline', 'icon', 'hydrateIcons',
+  'showLoader', 'hideLoader', 'loaderChunk', 'openLessonStep', 'appLog', 'getLogs', 'getRoleConfig', 'ROLES', 'sendToAnki', 'exportCardsForAnki',
+  'validatePlanItems', 'validateQuestions', 'validateCards', 'validateTasks',
+  'exportBackup', 'importBackup', 'cancelActiveAI', 'notifyError', 'applyAppearance',
+  'getAch', 'saveAch', 'unlockAchievement', 'themeLevel', 'addThemeXP', 'setupThemesForPlan',
+  'totalXP', 'rankInfo', 'bumpCounter', 'checkStreakAchievements', 'onStageCompleted',
+  'onCourseCompleted', 'getProfile', 'saveProfile', 'renderProfile', 'GENERIC_ACHIEVEMENTS',
+  'THEME_LEVEL_XP', 'LEVEL_NAMES',
+  'detectStructure', 'splitIntoSections', 'decodeTextFile', 'bookUnderstanding',
+  'store_books', 'saveBook', 'getBook', 'deleteBook', 'bookTextStore', 'checkBookDone',
+  'renderBooks', 'renderBook', 'BOOK_PASS_RATIO',
+  'segmentToChapter', 'mergeAuxChapters', 'buildChaptersFromGroups', 'aiStructureBook',
+  'reflowText', 'stripRunningLines', 'looksLikeCode', 'readerPrefs',
+  'collapseSpacedLetters', 'textForAI'
+];
+
+function createApp(fetchImpl) {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const bodyHtml = html
+    .match(/<body>([\s\S]*?)<\/body>/)[1]
+    .replace(/<script[\s\S]*?<\/script>/g, '');
+
+  const dom = new JSDOM(`<!DOCTYPE html><html><body>${bodyHtml}</body></html>`, {
+    url: 'https://app.local/'
+  });
+  const { window } = dom;
+
+  const calls = [];
+  const fetchMock = fetchImpl || (async () => { throw new Error('fetch не замокан в этом тесте'); });
+  const wrappedFetch = (...args) => { calls.push(args); return fetchMock(...args); };
+
+  const blobs = [];
+  class SpyBlob extends window.Blob {
+    constructor(parts, opts) { super(parts, opts); blobs.push(this); }
+  }
+
+  const sandbox = {
+    window,
+    document: window.document,
+    localStorage: window.localStorage,
+    fetch: wrappedFetch,
+    console,
+    prompt: () => null,
+    confirm: () => true,
+    alert: () => {},
+    // no-op таймеры: отключают отложенные перерисовки, чтобы тесты были детерминированными
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+    Blob: SpyBlob,
+    Date, JSON, Math, Object, Array, String, Number, Boolean, RegExp, Error, Set, Map, Promise,
+    TextDecoder, TextEncoder, AbortController
+  };
+  sandbox.module = { exports: {} };
+  sandbox.globalThis = sandbox;
+
+  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const context = vm.createContext(sandbox);
+  vm.runInContext(src + `\n;module.exports = { ${EXPORTED.join(', ')} };`, context, { filename: 'app.js' });
+
+  return { app: sandbox.module.exports, window, document: window.document, calls, dom, blobs };
+}
+
+// Мок успешного ответа OpenAI-совместимого API
+function aiResponse(payload) {
+  const content = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  return async () => ({
+    ok: true,
+    json: async () => ({ choices: [{ message: { content } }] }),
+    text: async () => content
+  });
+}
+
+function aiError(status, body) {
+  return async () => ({
+    ok: false,
+    status,
+    json: async () => ({}),
+    text: async () => body || 'error'
+  });
+}
+
+// Готовая дисциплина с планом из n этапов
+function makeDiscipline(app, n = 3) {
+  const d = {
+    id: 'd_test',
+    name: 'Тестовая дисциплина',
+    createdAt: Date.now(),
+    settings: { ...app.DEFAULT_DISC_SETTINGS },
+    plan: {
+      goal: 'Выучить тестирование',
+      deadline: '2099-01-01',
+      hoursPerDay: '1',
+      createdAt: Date.now(),
+      summary: '',
+      items: Array.from({ length: n }, (_, i) => ({
+        id: 'item_' + i,
+        title: 'Тема ' + (i + 1),
+        description: 'Описание ' + (i + 1),
+        dueDate: Date.now() + (i + 1) * 86400000,
+        status: 'pending',
+        attempts: 0,
+        score: null,
+        completedAt: null,
+        lesson: { material: false, tasks: false, cards: false },
+        materialText: null
+      }))
+    },
+    exam: null,
+    chat: [],
+    journal: []
+  };
+  app.saveDiscipline(d);
+  return d;
+}
+
+module.exports = { createApp, aiResponse, aiError, makeDiscipline };

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src *">
+  <title>AI-тьютор</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="logo">
+        <span class="logo-icon" data-icon="graduation"></span>
+        <span class="logo-text">AI-тьютор</span>
+      </div>
+
+      <button class="nav-btn" data-nav="dashboard" id="nav-dashboard">
+        <span class="icon" data-icon="home"></span>Сегодня
+      </button>
+      <button class="nav-btn" data-nav="profile" id="nav-profile">
+        <span class="icon" data-icon="award"></span>Профиль
+      </button>
+      <button class="nav-btn" data-nav="practice" id="nav-practice">
+        <span class="icon" data-icon="pencil"></span>Практика
+      </button>
+      <button class="nav-btn" data-nav="projects" id="nav-projects">
+        <span class="icon" data-icon="layers"></span>Проекты
+      </button>
+      <button class="nav-btn" data-nav="books" id="nav-books">
+        <span class="icon" data-icon="library"></span>Разбор книги
+      </button>
+
+      <div class="sidebar-section-title">
+        <span>Дисциплины</span>
+        <button id="add-discipline" class="icon-btn" title="Новая дисциплина"><span class="icon" data-icon="plus"></span></button>
+      </div>
+      <div id="discipline-tree"></div>
+
+      <div class="sidebar-footer">
+        <button class="nav-btn" data-nav="settings" id="nav-settings">
+          <span class="icon" data-icon="settings"></span>Настройки
+        </button>
+        <div id="api-status" class="api-status bad">API не настроен</div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <!-- Дашборд -->
+      <section id="view-dashboard" class="view"></section>
+
+      <!-- Дисциплина: контейнер, рендерится JS -->
+      <section id="view-discipline" class="view"></section>
+
+      <!-- Профиль: контейнер, рендерится JS -->
+      <section id="view-profile" class="view"></section>
+
+      <!-- Практика: генерация заданий по темам -->
+      <section id="view-practice" class="view"></section>
+
+      <!-- Проекты: помощник в создании проектов -->
+      <section id="view-projects" class="view"></section>
+
+      <!-- Детальный вид проекта -->
+      <section id="view-project" class="view"></section>
+
+      <!-- Разбор книги: список книг и экран проверки структуры -->
+      <section id="view-books" class="view"></section>
+
+      <!-- Разбор книги: детальный вид книги/главы -->
+      <section id="view-book" class="view"></section>
+
+      <!-- Настройки API -->
+      <section id="view-settings" class="view">
+        <h1>Настройки</h1>
+
+        <div class="settings-group" style="max-width:540px">
+          <h3>Внешний вид</h3>
+          <p class="hint">Тема, цвет акцента и шрифт применяются сразу и сохраняются на этом компьютере.</p>
+          <div class="theme-presets" id="theme-presets"></div>
+          <div class="accent-row" id="accent-row" style="margin-bottom:14px">
+            <span class="hint" style="margin:0">Акцент:</span>
+          </div>
+          <label>Шрифт
+            <select id="ui-font">
+              <option value="default">Стандартный (Segoe UI)</option>
+              <option value="serif">С засечками (Georgia)</option>
+              <option value="mono">Моноширинный (Consolas)</option>
+              <option value="round">Округлый (Verdana)</option>
+            </select>
+          </label>
+        </div>
+
+        <h1 style="margin-top:28px;font-size:22px">Настройки API</h1>
+        <p class="hint">Подходит любой OpenAI-совместимый API: OpenAI, OpenRouter, DeepSeek, Together, локальные модели (Ollama, LM Studio) и т.д. Ключ хранится только на этом компьютере.</p>
+        <div class="settings-form">
+          <label>Base URL
+            <input id="set-baseurl" type="text" placeholder="https://api.openai.com/v1">
+          </label>
+          <label>API Key
+            <input id="set-apikey" type="password" placeholder="sk-...">
+          </label>
+          <label>Модель
+            <input id="set-model" type="text" placeholder="gpt-4o-mini">
+          </label>
+          <div class="settings-actions">
+            <button id="settings-save" class="btn primary">Сохранить</button>
+            <button id="settings-test" class="btn">Проверить соединение</button>
+          </div>
+          <div id="settings-msg" class="settings-msg"></div>
+          <div class="presets">
+            <span>Пресеты:</span>
+            <button class="btn small preset" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+            <button class="btn small preset" data-url="https://openrouter.ai/api/v1" data-model="openai/gpt-4o-mini">OpenRouter</button>
+            <button class="btn small preset" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+            <button class="btn small preset" data-url="http://localhost:11434/v1" data-model="llama3.1">Ollama (локально)</button>
+          </div>
+        </div>
+
+        <div class="settings-group" style="margin-top:24px;max-width:540px">
+          <h3>Распределение моделей по задачам</h3>
+          <p class="hint">Разным задачам — разные модели. Например: длинные материалы — модели с большим лимитом вывода, тесты — модели с надёжным JSON. Пустое поле = основная модель. Лимит токенов: пусто = стандартный для роли.</p>
+          <div id="roles-form"></div>
+        </div>
+
+        <div class="settings-group" style="margin-top:24px;max-width:540px">
+          <h3>Резервная копия</h3>
+          <p class="hint">Полный экспорт дисциплин, прогресса и настроек в JSON-файл (без API-ключа). Импорт заменяет текущие данные.</p>
+          <div class="controls" style="margin-bottom:0">
+            <button id="backup-export" class="btn small"><span class="icon" data-icon="download"></span>Экспорт бэкапа</button>
+            <button id="backup-import" class="btn small">Импорт из файла</button>
+            <input id="backup-file" type="file" accept=".json,application/json" class="hidden">
+          </div>
+        </div>
+
+        <div class="settings-group" style="margin-top:24px;max-width:540px">
+          <h3>Логи ошибок и сбоев генерации</h3>
+          <p class="hint">Сюда пишутся: невалидные ответы модели, дубли заданий, ошибки API. Хранятся последние 300 записей локально.</p>
+          <div class="controls" style="margin-bottom:12px">
+            <button id="logs-refresh" class="btn small">Обновить</button>
+            <button id="logs-download" class="btn small">Скачать (.log)</button>
+            <button id="logs-clear" class="btn small danger">Очистить</button>
+            <span id="logs-count" class="hint" style="margin:0"></span>
+          </div>
+          <div id="logs-list" class="logs-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="loader" class="loader hidden">
+    <div class="spinner"></div>
+    <div id="loader-text">Генерация...</div>
+    <div id="loader-detail" class="loader-detail"></div>
+    <div id="loader-preview" class="loader-preview hidden"></div>
+    <button id="loader-cancel" class="btn small">Отмена</button>
+  </div>
+
+  <script src="../node_modules/jszip/dist/jszip.min.js"></script>
+  <script src="../node_modules/pdfjs-dist/legacy/build/pdf.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
