@@ -1077,30 +1077,131 @@ test('unlockAchievement: неизвестный id игнорируется', ()
   assert.strictEqual(Object.keys(app.getAch().unlocked).length, 0);
 });
 
-test('setupThemesForPlan: одна ачивка на дисциплину, привязана ко всем этапам', () => {
-  const { app } = createApp();
+/* Хелпер: тематическая ачивка дисциплины напрямую в состоянии (без ИИ).
+   По умолчанию открыта — чтобы сохранить старые ожидания тестов. */
+function mkThemes(app, d, { locked = false, bonus = [] } = {}) {
+  const s = app.getAch();
+  s.thematic[d.id] = {
+    themes: [{
+      id: 'th0', title: d.name, desc: '', itemIdxs: d.plan.items.map((_, i) => i),
+      xp: 0, sources: { course: 0, quest: 0, practice: 0 }, locked
+    }],
+    bonus, reserve: 0, createdAt: Date.now()
+  };
+  app.saveAch(s);
+}
+
+test('generateDiscAchievements: ИИ создаёт центральную (locked) + бонусные ачивки', async () => {
+  const { app } = createApp(aiResponse({
+    main: { title: 'Путь мастера', desc: 'Центральная ачивка' },
+    bonus: [
+      { title: 'Первые шаги', desc: 'Первый этап', afterStages: 1 },
+      { title: 'Почти всё', desc: 'Почти все этапы', afterStages: 99 }
+    ]
+  }));
   const d = makeDiscipline(app, 3);
-  app.setupThemesForPlan(d);
+  await app.generateDiscAchievements(d);
   const t = app.getAch().thematic[d.id];
   assert.strictEqual(t.themes.length, 1);
-  assert.strictEqual(t.themes[0].title, d.name);
+  assert.strictEqual(t.themes[0].title, 'Путь мастера');
+  assert.strictEqual(t.themes[0].locked, true);
   assert.deepStrictEqual(t.themes[0].itemIdxs, [0, 1, 2]);
-  assert.strictEqual(t.themes[0].xp, 0);
+  assert.strictEqual(t.bonus.length, 2);
+  assert.strictEqual(t.bonus[0].afterStages, 1);
+  assert.strictEqual(t.bonus[1].afterStages, 3); // clamp до числа этапов
+  assert.ok(!t.bonus[0].unlocked);
 });
 
-test('setupThemesForPlan: повторный вызов не затирает накопленный XP', () => {
+test('generateDiscAchievements: перегенерация сохраняет XP, резерв и полученные бонусные', async () => {
+  const { app } = createApp(aiResponse({
+    main: { title: 'Новое название', desc: '' },
+    bonus: [{ title: 'Ещё одна', desc: '', afterStages: 2 }]
+  }));
+  const d = makeDiscipline(app, 3);
+  mkThemes(app, d, { locked: true, bonus: [{ id: 'b0', title: 'Старая полученная', desc: '', afterStages: 1, unlocked: Date.now() }] });
+  let s = app.getAch();
+  s.thematic[d.id].reserve = 30;
+  app.saveAch(s);
+  await app.generateDiscAchievements(d);
+  const t = app.getAch().thematic[d.id];
+  assert.strictEqual(t.themes[0].title, 'Новое название');
+  assert.strictEqual(t.themes[0].locked, true); // экзамен ещё не сдан — остаётся закрытой
+  assert.strictEqual(t.reserve, 30);
+  assert.ok(t.bonus.some(b => b.title === 'Старая полученная' && b.unlocked));
+  assert.ok(t.bonus.some(b => b.title === 'Ещё одна'));
+});
+
+test('addThemeXP по закрытой теме копится в резерв, а не в прогресс', () => {
   const { app } = createApp();
   const d = makeDiscipline(app, 2);
-  app.setupThemesForPlan(d);
-  app.addThemeXP(d.id, 0, 40, 'course');
-  app.setupThemesForPlan(d);
-  assert.strictEqual(app.getAch().thematic[d.id].themes[0].xp, 40);
+  mkThemes(app, d, { locked: true });
+  app.addThemeXP(d.id, 0, 20, 'practice');
+  const t = app.getAch().thematic[d.id];
+  assert.strictEqual(t.themes[0].xp, 0);
+  assert.strictEqual(t.reserve, 20);
+  assert.strictEqual(t.themes[0].sources.practice, 20); // источник учитывается
+});
+
+test('onCourseCompleted: открывает тему и сливает резерв в прогресс', () => {
+  const { app } = createApp();
+  const d = makeDiscipline(app, 3);
+  mkThemes(app, d, { locked: true });
+  app.addThemeXP(d.id, 'all', 40, 'practice'); // в резерв
+  app.onCourseCompleted(d);
+  const t = app.getAch().thematic[d.id];
+  assert.strictEqual(t.themes[0].locked, false);
+  assert.strictEqual(t.reserve, 0);
+  assert.strictEqual(t.themes[0].xp, 140); // 40 из резерва + 100 за курс
+  assert.strictEqual(app.themeLevel(t.themes[0].xp), 1);
+});
+
+test('checkBonusAchievements: выдаёт бонусные ачивки за закрытые этапы', () => {
+  const { app } = createApp();
+  const d = makeDiscipline(app, 3);
+  mkThemes(app, d, { bonus: [
+    { id: 'b0', title: 'Старт', desc: '', afterStages: 1, unlocked: null },
+    { id: 'b1', title: 'Финиш', desc: '', afterStages: 3, unlocked: null }
+  ] });
+  d.plan.items[0].status = 'done';
+  app.checkBonusAchievements(d);
+  let t = app.getAch().thematic[d.id];
+  assert.ok(t.bonus[0].unlocked);
+  assert.ok(!t.bonus[1].unlocked);
+  d.plan.items[1].status = 'done';
+  app.checkBonusAchievements(d);
+  t = app.getAch().thematic[d.id];
+  assert.ok(!t.bonus[1].unlocked); // 2 из 3 — ещё рано
+  d.plan.items[2].status = 'done';
+  app.checkBonusAchievements(d);
+  t = app.getAch().thematic[d.id];
+  assert.ok(t.bonus[1].unlocked);
+});
+
+test('onProjectCompleted: ачивка за проект создаётся один раз и даёт XP', () => {
+  const { app } = createApp();
+  app.onProjectCompleted({ id: 'p1', name: 'Тетрис' });
+  app.onProjectCompleted({ id: 'p1', name: 'Тетрис' });
+  const s = app.getAch();
+  assert.strictEqual(s.projectAch.length, 1);
+  assert.match(s.projectAch[0].name, /Тетрис/);
+  assert.strictEqual(app.totalXP(), 25);
+});
+
+test('pickClosestDisc: ИИ выбирает ближайшую тему, невалидный индекс — null', async () => {
+  const { app } = createApp(aiResponse({ index: 0 }));
+  const d = makeDiscipline(app, 2);
+  mkThemes(app, d);
+  assert.strictEqual(await app.pickClosestDisc('запрос про тестирование'), d.id);
+  const { app: app2 } = createApp(aiResponse({ index: 99 }));
+  const d2 = makeDiscipline(app2, 2);
+  mkThemes(app2, d2);
+  assert.strictEqual(await app2.pickClosestDisc('мимо всех тем'), null);
 });
 
 test('addThemeXP: начисление по этапу и повышение ранга', () => {
   const { app } = createApp();
   const d = makeDiscipline(app, 2);
-  app.setupThemesForPlan(d);
+  mkThemes(app, d);
   app.addThemeXP(d.id, 0, 20, 'course');
   let th = app.getAch().thematic[d.id].themes[0];
   assert.strictEqual(th.xp, 20);
@@ -1114,7 +1215,7 @@ test('addThemeXP: начисление по этапу и повышение р�
 test('onCourseCompleted: +100 XP дисциплине, ранг «Новичок»', () => {
   const { app } = createApp();
   const d = makeDiscipline(app, 3);
-  app.setupThemesForPlan(d);
+  mkThemes(app, d);
   d.exam = { passed: true, pct: 90, score: 9, total: 10, date: Date.now() };
   app.onCourseCompleted(d);
   const s = app.getAch();
@@ -1128,7 +1229,7 @@ test('onCourseCompleted: +100 XP дисциплине, ранг «Новичок
 test('onStageCompleted: первая попытка на 100% даёт «Перфекционист»', () => {
   const { app } = createApp();
   const d = makeDiscipline(app, 2);
-  app.setupThemesForPlan(d);
+  mkThemes(app, d);
   const item = d.plan.items[0];
   item.status = 'done';
   item.score = '5/5';
@@ -1159,7 +1260,7 @@ test('bumpCounter: пороги счётчиков открывают ачивк
 test('totalXP и rankInfo: очки из тем и ачивок, пороги рангов', () => {
   const { app } = createApp();
   const d = makeDiscipline(app, 2);
-  app.setupThemesForPlan(d);
+  mkThemes(app, d);
   assert.strictEqual(app.totalXP(), 0);
   assert.strictEqual(app.rankInfo(0).name, 'Новичок');
   app.addThemeXP(d.id, 'all', 100, 'course');
@@ -1179,7 +1280,7 @@ test('renderProfile: рендерится без данных и с ачивка
   assert.ok(document.querySelector('.profile-head'));
   assert.ok(document.querySelector('.profile-avatar .icon')); // аватар по умолчанию — иконка
   const d = makeDiscipline(app, 2);
-  app.setupThemesForPlan(d);
+  mkThemes(app, d);
   app.onCourseCompleted(d);
   app.renderProfile();
   assert.strictEqual(document.querySelectorAll('.theme-card').length, 1);

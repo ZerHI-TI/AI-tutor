@@ -183,8 +183,9 @@ const GENERIC_ACHIEVEMENTS = [
 
 function defaultAchState() {
   return {
-    thematic: {},   // { [discId]: { themes: [{id, title, itemIdxs, xp, sources:{course,quest,practice}}], createdAt } }
+    thematic: {},   // { [discId]: { themes: [{id, title, desc, itemIdxs, xp, sources, locked}], bonus: [{id, title, desc, afterStages, unlocked}], reserve, createdAt } }
     unlocked: {},   // { [achId]: timestamp }
+    projectAch: [], // ачивки за завершённые проекты: [{id, name, desc, icon, ts}]
     counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null },
     events: [],     // лента: [{date, text, kind}]
     lastActive: null
@@ -195,7 +196,15 @@ function getAch() {
     const s = JSON.parse(localStorage.getItem('achievements'));
     if (s && typeof s === 'object') {
       const base = defaultAchState();
-      return { ...base, ...s, counters: { ...base.counters, ...(s.counters || {}) } };
+      const merged = { ...base, ...s, counters: { ...base.counters, ...(s.counters || {}) } };
+      merged.projectAch = Array.isArray(merged.projectAch) ? merged.projectAch : [];
+      for (const t of Object.values(merged.thematic)) {
+        if (!t || typeof t !== 'object') continue;
+        t.reserve = Number(t.reserve) || 0;
+        t.bonus = Array.isArray(t.bonus) ? t.bonus : [];
+        for (const th of (t.themes || [])) th.locked = !!th.locked;
+      }
+      return merged;
     }
   } catch { /* пусто */ }
   return defaultAchState();
@@ -269,18 +278,22 @@ function unlockAchievement(id) {
 }
 
 /* Начисление XP тематическим ачивкам дисциплины.
-   match: 'all' — всем темам, либо индекс этапа плана. source: 'course' | 'quest' | 'practice' */
+   match: 'all' — всем темам, либо индекс этапа плана. source: 'course' | 'quest' | 'practice' | 'project'
+   Если тема ещё закрыта (locked, центральная ачивка открывается после экзамена),
+   XP не начисляется, а копится в резерве дисциплины. */
 function addThemeXP(discId, match, amount, source) {
   const s = getAch();
   const t = s.thematic[discId];
   if (!t || !t.themes) return;
   const promoted = [];
+  let toReserve = 0;
   for (const th of t.themes) {
     if (match !== 'all' && !(th.itemIdxs || []).includes(match)) continue;
-    const before = themeLevel(th.xp);
-    th.xp += amount;
     th.sources = th.sources || { course: 0, quest: 0, practice: 0 };
     th.sources[source] = (th.sources[source] || 0) + amount;
+    if (th.locked) { toReserve += amount; continue; }
+    const before = themeLevel(th.xp);
+    th.xp += amount;
     const after = themeLevel(th.xp);
     if (after > before) {
       pushAchEvent(s, `«${th.title}»: ранг повышен до «${LEVEL_NAMES[after]}»`, 'rank');
@@ -289,22 +302,150 @@ function addThemeXP(discId, match, amount, source) {
       pushAchEvent(s, `«${th.title}»: +${amount} XP`, 'xp');
     }
   }
+  if (toReserve > 0) {
+    t.reserve = (Number(t.reserve) || 0) + toReserve;
+    pushAchEvent(s, `«${t.themes[0] ? t.themes[0].title : discId}»: +${toReserve} XP в резерв (до экзамена)`, 'xp');
+  }
   saveAch(s);
   promoted.forEach(p => showAchToast('Ранг повышен!', `${p.title} — ${LEVEL_NAMES[p.level]}`, 'award'));
 }
 
-/* Создание тематической ачивки для дисциплины после генерации плана:
-   одна прокачиваемая ачивка на дисциплину, привязанная ко всем этапам. */
-function setupThemesForPlan(d) {
+/* Открытие центральной тематической ачивки после сдачи экзамена:
+   весь резерв XP сливается в прогресс темы. */
+function openDiscTheme(d) {
   const s = getAch();
-  if (s.thematic[d.id]) return; // уже создана — не затираем накопленный XP
-  const idxs = d.plan ? d.plan.items.map((_, i) => i) : [];
-  s.thematic[d.id] = {
-    themes: [{ id: 'th0', title: d.name, itemIdxs: idxs, xp: 0, sources: { course: 0, quest: 0, practice: 0 } }],
-    createdAt: Date.now()
-  };
-  pushAchEvent(s, `Открыта тематическая ачивка «${d.name}»`, 'system');
+  const t = s.thematic[d.id];
+  if (!t || !t.themes) return;
+  let opened = false;
+  for (const th of t.themes) {
+    if (!th.locked) continue;
+    th.locked = false;
+    const reserve = Number(t.reserve) || 0;
+    if (reserve > 0) {
+      const before = themeLevel(th.xp);
+      th.xp += reserve;
+      const after = themeLevel(th.xp);
+      pushAchEvent(s, `«${th.title}»: открыта после экзамена, из резерва начислено ${reserve} XP`, 'rank');
+      if (after > before) showAchToast('Ранг повышен!', `${th.title} — ${LEVEL_NAMES[after]}`, 'award');
+    } else {
+      pushAchEvent(s, `«${th.title}»: открыта после экзамена`, 'rank');
+    }
+    opened = true;
+  }
+  t.reserve = 0;
+  if (opened) {
+    saveAch(s);
+    const th = t.themes[0];
+    showAchToast('Достижение открыто!', th ? th.title : d.name, 'award');
+  }
+}
+
+/* Бонусные ачивки дисциплины (без прогресса): выдаются за закрытие N этапов. */
+function checkBonusAchievements(d) {
+  const s = getAch();
+  const t = s.thematic[d.id];
+  if (!t || !t.bonus || !d.plan) return;
+  const done = d.plan.items.filter(i => i.status === 'done').length;
+  let changed = false;
+  for (const b of t.bonus) {
+    if (!b.unlocked && done >= (b.afterStages || 1)) {
+      b.unlocked = Date.now();
+      pushAchEvent(s, `Получена ачивка «${b.title}» (${d.name})`, 'unlock');
+      showAchToast('Ачивка получена!', b.title, 'award');
+      changed = true;
+    }
+  }
+  if (changed) saveAch(s);
+}
+
+/* Ачивка за завершённый проект + XP ближайшей тематической ачивке */
+function onProjectCompleted(p) {
+  const s = getAch();
+  if (s.projectAch.some(a => a.id === p.id)) return;
+  s.projectAch.push({ id: p.id, name: `Проект «${p.name}» завершён`, desc: `Все шаги проекта «${p.name}» отмечены выполненными`, icon: 'layers', ts: Date.now() });
+  pushAchEvent(s, `Получена ачивка «Проект «${p.name}» завершён»`, 'unlock');
   saveAch(s);
+  showAchToast('Ачивка получена!', `Проект «${p.name}» завершён`, 'layers');
+}
+
+/* ИИ выбирает тематическую ачивку, ближайшую к теме. Возвращает discId или null. */
+async function pickClosestDisc(themeText) {
+  const s = getAch();
+  const entries = [];
+  for (const [discId, t] of Object.entries(s.thematic)) {
+    if (!getDiscipline(discId)) continue;
+    for (const th of (t.themes || [])) entries.push({ discId, title: th.title });
+  }
+  if (!entries.length) return null;
+  try {
+    const data = await genJSON(
+      'Ты — классификатор тем. Отвечай ТОЛЬКО валидным JSON: {"index":число} — индекс ближайшей темы из списка пользователя (с 0). Если ни одна тема не подходит, верни {"index":-1}.',
+      `Запрос: «${themeText}». Темы: ${entries.map((e, i) => `${i}. ${e.title}`).join('; ')}.`,
+      'quiz'
+    );
+    const i = Number(data && data.index);
+    if (Number.isInteger(i) && i >= 0 && i < entries.length) return entries[i].discId;
+  } catch { /* без ИИ — без XP */ }
+  return null;
+}
+
+/* Генерация достижений дисциплины: одна центральная тематическая ачивка (с прогрессом,
+   открывается после экзамена, до этого XP копится в резерве) и несколько бонусных
+   разовых ачивок за этапы. При перегенерации накопленный XP и резерв сохраняются. */
+async function generateDiscAchievements(d) {
+  const s = getAch();
+  const idxs = d.plan ? d.plan.items.map((_, i) => i) : [];
+  const old = s.thematic[d.id];
+  const fallback = () => {
+    const st = getAch();
+    st.thematic[d.id] = {
+      themes: [{ id: 'th0', title: d.name, desc: 'Центральное достижение дисциплины', itemIdxs: idxs, xp: old && old.themes ? (old.themes[0].xp || 0) : 0, sources: { course: 0, quest: 0, practice: 0 }, locked: !(old && old.themes && !old.themes[0].locked) }],
+      bonus: old && old.bonus ? old.bonus : [],
+      reserve: old ? (Number(old.reserve) || 0) : 0,
+      createdAt: old && old.createdAt ? old.createdAt : Date.now()
+    };
+    saveAch(st);
+  };
+  try {
+    const stageHint = d.plan ? ` План из ${d.plan.items.length} этапов: ${d.plan.items.map(i => i.title).join('; ')}.` : '';
+    const data = await genJSON(
+      'Ты — гейм-дизайнер достижений для учебной платформы. Отвечай ТОЛЬКО валидным JSON: {"main":{"title":"короткое название центральной ачивки","desc":"одно предложение"},"bonus":[{"title":"...","desc":"...","afterStages":число}, ...]}. bonus — 3-5 разовых ачивок без прогресса, afterStages — после закрытия скольких этапов плана выдать (от 1 до числа этапов, по возрастанию). Пиши на русском, кратко.',
+      `Дисциплина: «${d.name}». Цель: ${d.plan ? d.plan.goal : 'обучение'}.${stageHint}`,
+      'quiz'
+    );
+    const main = data && data.main && asStr(data.main.title) ? { title: asStr(data.main.title).slice(0, 60), desc: asStr(data.main.desc).slice(0, 140) } : null;
+    const bonusRaw = Array.isArray(data && data.bonus) ? data.bonus : [];
+    const totalStages = d.plan ? d.plan.items.length : 1;
+    const bonus = bonusRaw.map((b, i) => ({
+      id: 'b' + i + '_' + Date.now(),
+      title: asStr(b && b.title).slice(0, 60),
+      desc: asStr(b && b.desc).slice(0, 140),
+      afterStages: Math.min(totalStages, Math.max(1, Math.round(Number(b && b.afterStages) || 1))),
+      unlocked: null
+    })).filter(b => b.title);
+    if (!main) throw new Error('Модель вернула достижения без центральной ачивки.');
+    const st = getAch();
+    const prev = st.thematic[d.id];
+    const prevTheme = prev && prev.themes && prev.themes[0];
+    const wasLocked = prevTheme ? !!prevTheme.locked : true;
+    const keepBonus = prev && prev.bonus ? prev.bonus.filter(b => b.unlocked) : [];
+    st.thematic[d.id] = {
+      themes: [{
+        id: 'th0', title: main.title, desc: main.desc, itemIdxs: idxs,
+        xp: prevTheme ? (prevTheme.xp || 0) : 0,
+        sources: prevTheme && prevTheme.sources ? prevTheme.sources : { course: 0, quest: 0, practice: 0 },
+        locked: wasLocked
+      }],
+      bonus: [...keepBonus, ...bonus],
+      reserve: prev ? (Number(prev.reserve) || 0) : 0,
+      createdAt: prev && prev.createdAt ? prev.createdAt : Date.now()
+    };
+    saveAch(st);
+    pushAchEvent(getAch(), `Сгенерированы достижения для «${d.name}»: «${main.title}» + ${bonus.length} бонусных`, 'system');
+  } catch (e) {
+    if (!old) fallback();
+    throw e;
+  }
 }
 
 /* ---------- События-триггеры ---------- */
@@ -318,13 +459,16 @@ function onStageCompleted(d, item) {
     const done = d.plan.items.filter(i => i.status === 'done').length;
     if (done >= Math.ceil(d.plan.items.length / 2)) unlockAchievement('plan_half');
   }
+  checkBonusAchievements(d);
   bumpCounter('stagesCompleted');
   checkStreakAchievements();
 }
 
 function onCourseCompleted(d) {
   unlockAchievement('first_exam');
+  openDiscTheme(d); // центральная ачивка открывается, резерв XP сливается в прогресс
   addThemeXP(d.id, 'all', 100, 'course'); // завершённый курс = ранг «Новичок» по всем темам
+  checkBonusAchievements(d);
   bumpCounter('examsPassed');
 }
 
@@ -396,7 +540,9 @@ function totalXP() {
   let xp = Object.keys(s.unlocked).length * 25;
   for (const d of Object.values(s.thematic)) {
     for (const th of (d.themes || [])) xp += th.xp || 0;
+    for (const b of (d.bonus || [])) if (b.unlocked) xp += 25;
   }
+  xp += (s.projectAch || []).length * 25;
   return xp;
 }
 function rankInfo(xp) {
@@ -1241,24 +1387,46 @@ function renderProfile() {
   // Тематические ачивки (прокачиваемые) — единая сетка без группировок
   const themBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="layers"></span>Тематические ачивки</div></div>');
   const allThemes = [];
-  for (const t of Object.values(s.thematic)) {
-    for (const th of (t.themes || [])) allThemes.push(th);
+  for (const [discId, t] of Object.entries(s.thematic)) {
+    for (const th of (t.themes || [])) allThemes.push({ discId, th, t });
   }
   if (!allThemes.length) {
-    themBlock.appendChild(el('<p class="hint">Тематические ачивки появятся после создания плана обучения. Завершение курса даёт ранг «Новичок», дальше темы качаются заданиями, квестами и практикой.</p>'));
+    themBlock.appendChild(el('<p class="hint">Тематические ачивки появятся после создания плана обучения. Центральная ачивка открывается после сдачи итогового экзамена — до этого XP из занятий и практики копится в резерве.</p>'));
   } else {
     const grid = el('<div class="theme-grid"></div>');
-    for (const th of allThemes) {
+    for (const { discId, th, t } of allThemes) {
       const lvl = themeLevel(th.xp);
       const nextXp = lvl < 3 ? THEME_LEVEL_XP[lvl + 1] : null;
       const base = THEME_LEVEL_XP[lvl];
       const pct = nextXp ? Math.min(100, Math.round((th.xp - base) / (nextXp - base) * 100)) : 100;
-      grid.appendChild(el(`<div class="theme-card lvl${lvl}">
+      const reserve = Number(t.reserve) || 0;
+      const lockedNote = th.locked
+        ? `<div class="theme-xp" style="color:var(--muted)"><span class="icon" data-icon="lock" style="width:12px;height:12px"></span> Откроется после экзамена${reserve ? ` · в резерве: ${reserve} XP` : ''}</div>`
+        : (reserve ? `<div class="theme-xp" style="color:var(--muted)">в резерве: ${reserve} XP</div>` : '');
+      const card = el(`<div class="theme-card lvl${lvl}${th.locked ? ' locked' : ''}">
+        <button class="ach-del" title="Удалить тематическую ачивку"><span class="icon" data-icon="trash"></span></button>
         <div class="theme-title">${escapeHtml(th.title)}</div>
-        <div class="theme-rank">${tierPips(lvl)}<span class="theme-rank-name">${LEVEL_NAMES[lvl]}</span></div>
-        <div class="progressbar"><div style="width:${pct}%"></div></div>
-        <div class="theme-xp">${th.xp} XP${nextXp ? ` · до «${LEVEL_NAMES[lvl + 1]}»: ${nextXp - th.xp}` : ' · максимум'}</div>
-      </div>`));
+        ${th.desc ? `<div class="theme-rank-name" style="margin-bottom:8px">${escapeHtml(th.desc)}</div>` : ''}
+        <div class="theme-rank">${tierPips(lvl)}<span class="theme-rank-name">${th.locked ? 'закрыто' : LEVEL_NAMES[lvl]}</span></div>
+        <div class="progressbar"><div style="width:${th.locked ? 0 : pct}%"></div></div>
+        <div class="theme-xp">${th.xp} XP${!th.locked && nextXp ? ` · до «${LEVEL_NAMES[lvl + 1]}»: ${nextXp - th.xp}` : !th.locked ? ' · максимум' : ''}</div>
+        ${lockedNote}
+      </div>`);
+      card.querySelector('.ach-del').addEventListener('click', e => {
+        e.stopPropagation();
+        showConfirmModal('Удалить тематическую ачивку?', `«${th.title}» пропадёт из профиля вместе с накопленными ${th.xp} XP${reserve ? ` и резервом (${reserve} XP)` : ''}, а тема исчезнет из «Практики» (старые сессии заданий сохранятся, но XP больше начисляться не будет). Это действие необратимо.`, () => {
+          const st = getAch();
+          const t = st.thematic[discId];
+          if (t) {
+            t.themes = (t.themes || []).filter(x => x.id !== th.id || x.title !== th.title);
+            if (!t.themes.length) delete st.thematic[discId];
+          }
+          pushAchEvent(st, `Удалена тематическая ачивка «${th.title}»`, 'system');
+          saveAch(st);
+          renderProfile();
+        });
+      });
+      grid.appendChild(card);
     }
     themBlock.appendChild(grid);
   }
@@ -1288,6 +1456,26 @@ function renderProfile() {
       });
     }
     grid.appendChild(card);
+  }
+  // Бонусные ачивки дисциплин (ИИ, без прогресса): неполученные показаны приглушённо
+  for (const [discId, t] of Object.entries(s.thematic)) {
+    const disc = getDiscipline(discId);
+    for (const b of (t.bonus || [])) {
+      const got = b.unlocked || null;
+      grid.appendChild(el(`<div class="ach-card${got ? ' unlocked' : ''}" title="${got ? 'Получено ' + fmtDate(got) : 'Выдаётся за закрытие этапов плана'}">
+        <span class="icon" data-icon="${got ? 'award' : 'lock'}"></span>
+        <div class="ach-name">${escapeHtml(b.title)}</div>
+        <div class="ach-desc">${disc ? escapeHtml(disc.name) + ' · ' : ''}${escapeHtml(b.desc || '')}</div>
+      </div>`));
+    }
+  }
+  // Ачивки за завершённые проекты
+  for (const a of (s.projectAch || [])) {
+    grid.appendChild(el(`<div class="ach-card unlocked" title="Получено ${fmtDate(a.ts)}">
+      <span class="icon" data-icon="${a.icon || 'layers'}"></span>
+      <div class="ach-name">${escapeHtml(a.name)}</div>
+      <div class="ach-desc">${escapeHtml(a.desc || '')}</div>
+    </div>`));
   }
   genBlock.appendChild(grid);
   root.appendChild(genBlock);
@@ -1535,7 +1723,8 @@ async function generatePlan(d, form) {
     saveDiscipline(d);
     addJournal(d, `Создан план: <strong>${escapeHtml(goal)}</strong>, дедлайн ${fmtDate(deadline)}`, 'pass');
     unlockAchievement('first_plan');
-    setupThemesForPlan(d);
+    try { await generateDiscAchievements(d); }
+    catch (e) { appLog('ach_gen_fail', e && e.message); }
     renderDiscipline();
   } catch (e) {
     showError(document.getElementById('view-discipline'), e);
@@ -2149,6 +2338,7 @@ function renderDiscSettingsTab(root, d) {
     </div>
     <div class="controls" style="margin-top:14px;margin-bottom:0">
       <button id="s-save" class="btn primary">Сохранить</button>
+      <button id="s-ach" class="btn small" title="ИИ заново придумает центральную и бонусные достижения; накопленный XP и резерв сохранятся"><span class="icon" data-icon="award"></span>Перегенерировать достижения</button>
       <button id="s-delete" class="btn danger"><span class="icon" data-icon="trash"></span>Удалить дисциплину</button>
     </div>
   </div>`);
@@ -2170,9 +2360,29 @@ function renderDiscSettingsTab(root, d) {
     setTimeout(() => msg.remove(), 2000);
   });
 
+  g2.querySelector('#s-ach').addEventListener('click', async e => {
+    if (!d.plan) { notifyError('Сначала создайте план обучения — достижения генерируются по этапам.'); return; }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    showLoader('Генерирую достижения...');
+    try {
+      await generateDiscAchievements(d);
+      const msg = el('<div class="settings-msg ok" style="margin-top:10px">Достижения обновлены</div>');
+      g2.appendChild(msg);
+      setTimeout(() => msg.remove(), 2000);
+    } catch (err) {
+      showError(g2, err);
+    }
+    hideLoader();
+    btn.disabled = false;
+  });
+
   g2.querySelector('#s-delete').addEventListener('click', () => {
     showConfirmModal('Удалить дисциплину?', `«${d.name}» будет удалена со всем прогрессом безвозвратно.`, () => {
       store.disciplines = store.disciplines.filter(x => x.id !== d.id);
+      const st = getAch();
+      delete st.thematic[d.id];
+      saveAch(st);
       navigate('dashboard');
     });
   });
@@ -4209,14 +4419,14 @@ const store_practice = {
 };
 
 function practiceTopics() {
-  // темы из тематических ачивок всех дисциплин
+  // темы из тематических ачивок всех дисциплин (включая закрытые — их XP идёт в резерв)
   const s = getAch();
   const topics = [];
   for (const [discId, t] of Object.entries(s.thematic)) {
     const disc = getDiscipline(discId);
     if (!disc) continue; // дисциплина удалена — тема не предлагается
     for (const th of (t.themes || [])) {
-      topics.push({ discId, discName: disc.name, title: th.title, xp: th.xp });
+      topics.push({ discId, discName: disc.name, title: th.title, xp: th.xp, locked: !!th.locked, reserve: Number(t.reserve) || 0 });
     }
   }
   return topics;
@@ -4246,7 +4456,7 @@ function renderPractice() {
     chipsBox.appendChild(el('<span class="hint" style="margin:0">Тематические ачивки появятся после создания плана обучения. Можно ввести свой запрос.</span>'));
   }
   for (const t of topics) {
-    const chip = el(`<button class="topic-chip"><span class="icon" data-icon="layers"></span>${escapeHtml(t.discName)} · ${escapeHtml(t.title)}</button>`);
+    const chip = el(`<button class="topic-chip${t.locked ? ' locked' : ''}" title="${t.locked ? 'Центральная ачивка ещё закрыта — XP будет копиться в резерве до экзамена' : 'Тема ачивки'}"><span class="icon" data-icon="${t.locked ? 'lock' : 'layers'}"></span>${escapeHtml(t.discName)} · ${escapeHtml(t.title)}</button>`);
     chip.addEventListener('click', () => {
       chipsBox.querySelectorAll('.topic-chip').forEach(c => c.classList.remove('active'));
       if (selected && selected.title === t.title && selected.discId === t.discId) { selected = null; return; }
@@ -4278,7 +4488,9 @@ function renderPractice() {
       );
       const tasks = validateTasks(data);
       if (!tasks.length) throw new Error('Модель вернула пустой набор заданий. Попробуйте ещё раз.');
-      const session = { id: 'ps' + Date.now(), topic, discId: selected ? selected.discId : null, tasks, date: Date.now() };
+      // свободный запрос: ИИ определяет ближайшую тематическую ачивку, XP пойдёт в неё (или в её резерв)
+      const discId = selected ? selected.discId : await pickClosestDisc(topic);
+      const session = { id: 'ps' + Date.now(), topic, discId, tasks, date: Date.now() };
       const sessions = store_practice.sessions;
       sessions.unshift(session);
       store_practice.sessions = sessions.slice(0, 50);
@@ -4530,10 +4742,18 @@ function renderProject() {
           <div class="proj-step-detail hidden"></div>
         </div>
       </div>`);
-      row.querySelector('.step-check').addEventListener('change', e => {
+      row.querySelector('.step-check').addEventListener('change', async e => {
         st.done = e.target.checked;
         p.done = p.steps.every(s => s.done);
         saveProject(p);
+        if (p.done && !p.completedAt) {
+          // первое завершение проекта: ачивка + XP ближайшей тематической ачивке
+          p.completedAt = Date.now();
+          saveProject(p);
+          onProjectCompleted(p);
+          const discId = await pickClosestDisc(`${p.name}. ${p.desc}`);
+          if (discId) addThemeXP(discId, 'all', 50, 'project');
+        }
         renderProject();
       });
 
