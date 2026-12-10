@@ -191,7 +191,8 @@ function defaultAchState() {
     projectAch: [], // ачивки за завершённые проекты: [{id, name, desc, icon, ts}]
     counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null },
     events: [],     // лента: [{date, text, kind}]
-    lastActive: null
+    lastActive: null,
+    xpPenalty: 0    // суммарный штраф XP за просроченные этапы (вычитается из общего XP)
   };
 }
 function getAch() {
@@ -201,6 +202,7 @@ function getAch() {
       const base = defaultAchState();
       const merged = { ...base, ...s, counters: { ...base.counters, ...(s.counters || {}) } };
       merged.projectAch = Array.isArray(merged.projectAch) ? merged.projectAch : [];
+      merged.xpPenalty = Math.max(0, Number(merged.xpPenalty) || 0);
       for (const t of Object.values(merged.thematic)) {
         if (!t || typeof t !== 'object') continue;
         t.reserve = Number(t.reserve) || 0;
@@ -313,31 +315,25 @@ function addThemeXP(discId, match, amount, source) {
   promoted.forEach(p => showAchToast('Ранг повышен!', `${p.title} — ${LEVEL_NAMES[p.level]}`, 'award'));
 }
 
-/* Списание XP тематическим ачивкам за просроченный этап плана.
-   У закрытой (locked) темы штрафуется резерв, у открытой — накопленный XP (не ниже нуля). */
+/* Списание XP из общего опыта за просроченный этап плана (не ниже нуля).
+   Возвращает фактически списанную сумму. */
 const OVERDUE_XP_PENALTY = 15;
-function removeThemeXP(discId, match, amount) {
+function removeTotalXP(amount) {
   const s = getAch();
-  const t = s.thematic[discId];
-  if (!t || !t.themes) return;
-  for (const th of t.themes) {
-    if (match !== 'all' && !(th.itemIdxs || []).includes(match)) continue;
-    if (th.locked) {
-      t.reserve = Math.max(0, (Number(t.reserve) || 0) - amount);
-      pushAchEvent(s, `«${th.title}»: −${amount} XP из резерва (просрочен этап)`, 'xp');
-    } else {
-      th.xp = Math.max(0, (th.xp || 0) - amount);
-      pushAchEvent(s, `«${th.title}»: −${amount} XP (просрочен этап)`, 'xp');
-    }
+  const deducted = Math.min(amount, totalXP());
+  if (deducted > 0) {
+    s.xpPenalty = (Number(s.xpPenalty) || 0) + deducted;
+    pushAchEvent(s, `−${deducted} XP из общего опыта (просрочен этап)`, 'xp');
+    saveAch(s);
   }
-  saveAch(s);
+  return deducted;
 }
 
 /* Штрафуем каждый этап, срок которого прошёл, один раз (флаг overduePenalized).
    Вызывается при старте и при открытии дашборда, чтобы просрочка не оставалась незамеченной. */
 function checkOverduePenalties() {
   const now = Date.now();
-  let penalized = 0;
+  let penalized = 0, totalDeducted = 0;
   for (const d of store.disciplines) {
     if (!d.plan) continue;
     let changed = false;
@@ -346,12 +342,13 @@ function checkOverduePenalties() {
       item.overduePenalized = true;
       changed = true;
       penalized++;
-      removeThemeXP(d.id, idx, OVERDUE_XP_PENALTY);
-      addJournal(d, `Просрочен этап <strong>${escapeHtml(item.title)}</strong> — штраф −${OVERDUE_XP_PENALTY} XP`, 'fail');
+      const deducted = removeTotalXP(OVERDUE_XP_PENALTY);
+      totalDeducted += deducted;
+      addJournal(d, `Просрочен этап <strong>${escapeHtml(item.title)}</strong> — штраф −${deducted} XP`, 'fail');
     });
     if (changed) saveDiscipline(d);
   }
-  if (penalized) showAchToast('Штраф за просрочку', `−${OVERDUE_XP_PENALTY} XP за ${penalized} просроченный этап`, 'alert');
+  if (penalized) showAchToast('Штраф за просрочку', `−${totalDeducted} XP за ${penalized} просроченный этап`, 'alert');
   return penalized;
 }
 
@@ -732,7 +729,7 @@ function totalXP() {
     for (const b of (d.bonus || [])) if (b.unlocked) xp += 25;
   }
   xp += (s.projectAch || []).length * 25;
-  return xp;
+  return Math.max(0, xp - (Number(s.xpPenalty) || 0));
 }
 function rankInfo(xp) {
   let cur = RANKS[0], next = null;
@@ -1130,27 +1127,76 @@ function ankiTag(s) {
   return String(s).replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 60);
 }
 
-// Отправка карточек через AnkiConnect (дополнение к Anki, порт 8765)
-async function sendToAnki(d, item) {
-  const notes = item.cardsData.map(c => ({
-    deckName: d.name,
-    modelName: 'Basic',
-    fields: { Front: c.front, Back: c.back },
-    options: { allowDuplicate: false },
-    tags: ['ai-tutor', ankiTag(item.title)]
-  }));
+// Общий вызов AnkiConnect (дополнение к Anki, порт 8765)
+async function ankiInvoke(action, params = {}) {
   let res;
   try {
     res = await fetch(ANKI_URL, {
       method: 'POST',
-      body: JSON.stringify({ action: 'addNotes', version: 6, params: { notes } })
+      body: JSON.stringify({ action, version: 6, params })
     });
   } catch {
     throw new Error('Anki не отвечает. Установите Anki и дополнение AnkiConnect (код 2055492159), затем запустите Anki и повторите.');
   }
   const data = await res.json();
-  if (data.error) throw new Error('Anki вернул ошибку: ' + data.error);
-  return data.result; // массив id заметок; null = дубликат, пропущен
+  if (data.error) {
+    const msg = Array.isArray(data.error) ? data.error.join('; ') : data.error;
+    throw new Error('Anki вернул ошибку: ' + msg);
+  }
+  return data.result;
+}
+
+const ANKI_MODEL_NAME = 'AI-Tutor Basic';
+
+/* Имя стандартной модели зависит от локали Anki («Basic», «Базовый», «Basic-…»)
+   и она могла быть удалена из профиля. Поэтому используем свою модель
+   с известными полями Front/Back и создаём её один раз, если её ещё нет. */
+let ankiModelPromise = null;
+function ensureAnkiModel() {
+  if (!ankiModelPromise) {
+    ankiModelPromise = (async () => {
+      const names = await ankiInvoke('modelNames');
+      if (names.includes(ANKI_MODEL_NAME)) return ANKI_MODEL_NAME;
+      await ankiInvoke('createModel', {
+        modelName: ANKI_MODEL_NAME,
+        inOrderFields: ['Front', 'Back'],
+        css: '.card { font-family: Arial, sans-serif; font-size: 20px; text-align: center; }',
+        cardTemplates: [{
+          Name: 'Карточка',
+          Front: '{{Front}}',
+          Back: '{{FrontSide}}<hr id="answer"><div>{{Back}}</div>'
+        }]
+      });
+      return ANKI_MODEL_NAME;
+    })();
+  }
+  return ankiModelPromise;
+}
+
+/* В некоторых сборках AnkiConnect (в т.ч. форк Shige) колода из addNotes
+   игнорируется, и карточки падают в «текущую» колоду окна добавления Anki.
+   Принудительно переносим созданные карточки в нужную колоду. */
+async function moveAnkiNotesToDeck(noteIds, deckName) {
+  const ids = noteIds.filter(Boolean);
+  if (!ids.length) return;
+  const infos = await ankiInvoke('notesInfo', { notes: ids });
+  const cardIds = infos.flatMap(i => i.cards || []);
+  if (cardIds.length) await ankiInvoke('changeDeck', { cards: cardIds, deck: deckName });
+}
+
+// Отправка карточек через AnkiConnect
+async function sendToAnki(d, item) {
+  const [modelName] = await Promise.all([ensureAnkiModel(), ankiInvoke('createDeck', { deck: d.name })]);
+  const notes = item.cardsData.map(c => ({
+    deckName: d.name,
+    modelName,
+    fields: { Front: c.front, Back: c.back },
+    options: { allowDuplicate: false },
+    tags: ['ai-tutor', ankiTag(item.title)]
+  }));
+  const result = await ankiInvoke('addNotes', { notes }); // массив id заметок; null = дубликат, пропущен
+  await moveAnkiNotesToDeck(result, d.name);
+  return result;
 }
 
 // Экспорт в TSV-файл для импорта в Anki вручную
@@ -2840,28 +2886,20 @@ function langEntryToCard(e) {
 }
 
 async function sendLangToAnki(entries, deckName) {
+  const [modelName] = await Promise.all([ensureAnkiModel(), ankiInvoke('createDeck', { deck: deckName })]);
   const notes = entries.map(e => {
     const c = langEntryToCard(e);
     return {
       deckName,
-      modelName: 'Basic',
+      modelName,
       fields: { Front: c.front, Back: c.back },
       options: { allowDuplicate: false },
       tags: ['ai-tutor', 'language', ankiTag(e.term).slice(0, 40)]
     };
   });
-  let res;
-  try {
-    res = await fetch(ANKI_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'addNotes', version: 6, params: { notes } })
-    });
-  } catch {
-    throw new Error('Anki не отвечает. Установите Anki и дополнение AnkiConnect (код 2055492159), затем запустите Anki и повторите.');
-  }
-  const data = await res.json();
-  if (data.error) throw new Error('Anki вернул ошибку: ' + data.error);
-  return data.result;
+  const result = await ankiInvoke('addNotes', { notes });
+  await moveAnkiNotesToDeck(result, deckName);
+  return result;
 }
 
 function exportLangCardsForAnki(entries, filename) {

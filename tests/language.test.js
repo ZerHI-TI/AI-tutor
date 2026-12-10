@@ -127,8 +127,15 @@ test('renderBook: без языка вкладка языкового инстр
 
 test('sendLangToAnki: корректный payload для AnkiConnect', async () => {
   let payload = null;
+  const requests = [];
   const { app, calls } = createApp(async (url, opts) => {
-    payload = JSON.parse(opts.body);
+    const req = JSON.parse(opts.body);
+    requests.push(req);
+    if (req.action === 'modelNames') return { json: async () => ({ result: ['Basic'], error: null }) };
+    if (req.action === 'addNotes') payload = req;
+    if (req.action === 'notesInfo') {
+      return { json: async () => ({ result: req.params.notes.map(n => ({ noteId: n, cards: [n + 1] })), error: null }) };
+    }
     return { json: async () => ({ result: [123, null], error: null }) };
   });
   const res = await app.sendLangToAnki(
@@ -138,9 +145,15 @@ test('sendLangToAnki: корректный payload для AnkiConnect', async ()
   assert.deepStrictEqual(res, [123, null]);
   assert.strictEqual(payload.action, 'addNotes');
   assert.strictEqual(payload.params.notes[0].deckName, 'Языковой инструктор');
+  assert.strictEqual(payload.params.notes[0].modelName, 'AI-Tutor Basic');
   assert.strictEqual(payload.params.notes[0].fields.Front, 'make up');
   assert.ok(payload.params.notes[0].tags.includes('language'));
-  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(requests.filter(r => r.action === 'addNotes').length, 1);
+  // создалась модель AI-Tutor Basic с полями Front/Back
+  const create = requests.find(r => r.action === 'createModel');
+  assert.strictEqual(create.params.modelName, 'AI-Tutor Basic');
+  assert.deepStrictEqual(create.params.inOrderFields, ['Front', 'Back']);
+  assert.strictEqual(calls.length, 4); // modelNames + createModel + createDeck + addNotes
 });
 
 test('sendLangToAnki: понятная ошибка при выключенном Anki', async () => {

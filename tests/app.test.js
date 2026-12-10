@@ -883,7 +883,9 @@ test('anki: отправка карточек через AnkiConnect', async () 
   const ankiCalls = [];
   const { app } = createApp(async (url, opts) => {
     if (String(url).includes('8765')) {
-      ankiCalls.push(JSON.parse(opts.body));
+      const req = JSON.parse(opts.body);
+      ankiCalls.push(req);
+      if (req.action === 'modelNames') return { ok: true, json: async () => ({ result: ['Basic'], error: null }) };
       return { ok: true, json: async () => ({ result: [101, null, 103], error: null }) };
     }
     throw new Error('unexpected url ' + url);
@@ -894,12 +896,16 @@ test('anki: отправка карточек через AnkiConnect', async () 
 
   const result = await app.sendToAnki(d, item);
   assert.strictEqual(result.filter(x => x !== null).length, 2);
-  const req = ankiCalls[0];
-  assert.strictEqual(req.action, 'addNotes');
+  const req = ankiCalls.find(c => c.action === 'addNotes');
   assert.strictEqual(req.params.notes.length, 3);
   assert.strictEqual(req.params.notes[0].deckName, 'Тестовая дисциплина');
+  assert.strictEqual(req.params.notes[0].modelName, 'AI-Tutor Basic');
   assert.strictEqual(req.params.notes[0].fields.Front, 'F1');
   assert.ok(req.params.notes[0].tags.includes('ai-tutor'));
+  // модель создаётся при первой отправке
+  assert.strictEqual(ankiCalls.find(c => c.action === 'createModel').params.modelName, 'AI-Tutor Basic');
+  // колода создаётся, если отсутствует
+  assert.ok(ankiCalls.some(c => c.action === 'createDeck' && c.params.deck === 'Тестовая дисциплина'));
 });
 
 test('anki: недоступный AnkiConnect → понятная ошибка', async () => {
@@ -1342,6 +1348,43 @@ test('totalXP и rankInfo: очки из тем и ачивок, пороги р
   const r = app.rankInfo(250);
   assert.strictEqual(r.next.name, 'Знаток');
   assert.strictEqual(r.pct, 50);
+});
+
+test('checkOverduePenalties: списывает 15 XP из общего опыта один раз, резерв темы не трогает', () => {
+  const { app } = createApp();
+  const d = makeDiscipline(app, 2);
+  mkThemes(app, d, { locked: true });
+  app.addThemeXP(d.id, 'all', 40, 'practice'); // в резерв
+  app.unlockAchievement('first_disc'); // +25 общего XP
+  d.plan.items[0].dueDate = Date.now() - 86400000;
+  d.plan.items[1].dueDate = Date.now() + 86400000; // ещё не просрочен
+  app.saveDiscipline(d);
+
+  assert.strictEqual(app.totalXP(), 25);
+  assert.strictEqual(app.checkOverduePenalties(), 1);
+  assert.strictEqual(app.totalXP(), 10);
+  const t = app.getAch().thematic[d.id];
+  assert.strictEqual(t.reserve, 40); // штраф идёт из общего опыта, а не из резерва
+  assert.strictEqual(t.themes[0].xp, 0);
+  assert.ok(app.getDiscipline(d.id).plan.items[0].overduePenalized);
+  assert.match(app.getAch().events[0].text, /−15 XP из общего опыта/);
+
+  // повторная проверка не штрафует тот же этап повторно
+  assert.strictEqual(app.checkOverduePenalties(), 0);
+  assert.strictEqual(app.totalXP(), 10);
+});
+
+test('checkOverduePenalties: работает без сгенерированных ачивок и не уводит XP ниже нуля', () => {
+  const { app } = createApp();
+  const d = makeDiscipline(app, 2);
+  app.onProjectCompleted({ id: 'p1', name: 'Тетрис' }); // +25 XP, тематических ачивок нет
+  d.plan.items[0].dueDate = Date.now() - 86400000;
+  d.plan.items[1].dueDate = Date.now() - 86400000;
+  app.saveDiscipline(d);
+
+  assert.strictEqual(app.checkOverduePenalties(), 2);
+  assert.strictEqual(app.totalXP(), 0); // 25 - 30 = -5 → обрезается до 0
+  assert.strictEqual(app.getAch().xpPenalty, 25);
 });
 
 test('renderProfile: рендерится без данных и с ачивками', () => {

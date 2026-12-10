@@ -16,7 +16,7 @@ const EXPORTED = [
   'showLoader', 'hideLoader', 'loaderChunk', 'openLessonStep', 'appLog', 'getLogs', 'getRoleConfig', 'ROLES', 'sendToAnki', 'exportCardsForAnki',
   'validatePlanItems', 'validateQuestions', 'validateCards', 'validateTasks',
   'exportBackup', 'importBackup', 'cancelActiveAI', 'notifyError', 'applyAppearance',
-  'getAch', 'saveAch', 'unlockAchievement', 'themeLevel', 'addThemeXP',
+  'getAch', 'saveAch', 'unlockAchievement', 'themeLevel', 'addThemeXP', 'removeTotalXP', 'checkOverduePenalties',
   'generateDiscAchievements', 'openDiscTheme', 'checkBonusAchievements', 'onProjectCompleted', 'pickClosestDisc',
   'totalXP', 'rankInfo', 'bumpCounter', 'checkStreakAchievements', 'onStageCompleted',
   'onCourseCompleted', 'getProfile', 'saveProfile', 'renderProfile', 'GENERIC_ACHIEVEMENTS',
