@@ -10,6 +10,7 @@ const EXPORTED = [
   'parseJSON', 'md', 'escapeHtml', 'calcStreak', 'recordActivity', 'todayKey',
   'store', 'settings', 'callAI', 'saveDiscipline', 'getDiscipline', 'addJournal',
   'stepUnlocked', 'lessonSteps', 'renderQuiz', 'renderFlashcards', 'renderTasks',
+  'stageUnlockDate', 'isStageLocked', 'renderStage',
   'generatePlan', 'navigate', 'renderDashboard', 'DEFAULT_DISC_SETTINGS',
   'genJSON', 'exportDiscipline', 'icon', 'hydrateIcons',
   'showLoader', 'hideLoader', 'loaderChunk', 'openLessonStep', 'appLog', 'getLogs', 'getRoleConfig', 'ROLES', 'sendToAnki', 'exportCardsForAnki',

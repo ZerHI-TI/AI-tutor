@@ -189,6 +189,70 @@ test('stepUnlocked: необязательные шаги не блокирую�
   assert.strictEqual(app.stepUnlocked(d, item, 'test'), true);
 });
 
+/* ============ Блокировка будущих этапов по срокам ============ */
+test('isStageLocked: следующий этап открывается на следующий день после дедлайна предыдущего', () => {
+  const { app } = createApp();
+  const d = makeDiscipline(app, 3);
+  const now = Date.now();
+  const [first, second, third] = d.plan.items;
+
+  assert.strictEqual(app.isStageLocked(d, first, now), false);
+  assert.strictEqual(app.stageUnlockDate(d, first), 0);
+
+  const expectedSecond = new Date(first.dueDate).setHours(0, 0, 0, 0) + 86400000;
+  assert.strictEqual(app.stageUnlockDate(d, second), expectedSecond);
+  assert.ok(expectedSecond < second.dueDate, 'у этапа остаётся время на выполнение до своего дедлайна');
+  assert.strictEqual(app.isStageLocked(d, second, expectedSecond - 1), true);
+  assert.strictEqual(app.isStageLocked(d, second, expectedSecond), false);
+  assert.strictEqual(app.isStageLocked(d, third, expectedSecond), true);
+
+  // в заблокированном этапе закрыты все шаги, включая проверку
+  assert.strictEqual(app.stepUnlocked(d, second, 'material'), false);
+  assert.strictEqual(app.stepUnlocked(d, second, 'tasks'), false);
+  assert.strictEqual(app.stepUnlocked(d, second, 'test'), false);
+  second.lesson.material = true;
+  second.lesson.tasks = true;
+  second.lesson.cards = true;
+  assert.strictEqual(app.stepUnlocked(d, second, 'test'), false);
+
+  second.status = 'done';
+  assert.strictEqual(app.isStageLocked(d, second, now), false);
+});
+
+test('isStageLocked: сохранённый unlockDate имеет приоритет, блокировку можно отключить в настройках', () => {
+  const { app } = createApp();
+  const d = makeDiscipline(app, 2);
+  const item = d.plan.items[1];
+  item.unlockDate = Date.now() + 10 * 86400000;
+  assert.strictEqual(app.isStageLocked(d, item), true);
+
+  d.settings.lockStages = false;
+  assert.strictEqual(app.isStageLocked(d, item), false);
+  assert.strictEqual(app.stepUnlocked(d, item, 'test'), true);
+});
+
+test('openLessonStep: заблокированный этап не открывает шаги и не дёргает ИИ', async () => {
+  const { app, document, calls } = createApp();
+  const d = makeDiscipline(app, 2);
+  const stage = stageEl(document);
+  await app.openLessonStep(d, d.plan.items[1], 'test', stage);
+  assert.strictEqual(stage.querySelector('.lesson-workspace').innerHTML, '');
+  assert.strictEqual(calls.length, 0);
+});
+
+test('renderStage: заблокированный этап показывает дату открытия вместо кнопок шагов', () => {
+  const { app, document } = createApp();
+  const d = makeDiscipline(app, 2);
+  const lockedEl = app.renderStage(d, d.plan.items[1], 1, Date.now());
+  assert.ok(lockedEl.classList.contains('locked'));
+  assert.match(lockedEl.querySelector('.stage-lock').textContent, /Этап откроется/);
+  assert.strictEqual(lockedEl.querySelectorAll('.lesson-step').length, 0);
+
+  const openEl = app.renderStage(d, d.plan.items[0], 0, Date.now());
+  assert.ok(!openEl.classList.contains('locked'));
+  assert.ok(openEl.querySelectorAll('.lesson-step').length > 0);
+});
+
 /* ============ renderQuiz ============ */
 test('renderQuiz: подсветка ответов и подсчёт результата', () => {
   const { app, document } = createApp();
@@ -312,6 +376,12 @@ test('generatePlan: план создаётся, сохраняется и пи�
   // сроки этапов возрастают
   const dues = saved.plan.items.map(i => i.dueDate);
   assert.ok(dues[0] < dues[1] && dues[1] < dues[2]);
+  // первый этап открыт сразу, следующие — на следующий день после дедлайна предыдущего
+  assert.strictEqual(saved.plan.items[0].unlockDate, 0);
+  assert.strictEqual(saved.plan.items[1].unlockDate, new Date(dues[0]).setHours(0, 0, 0, 0) + 86400000);
+  assert.strictEqual(saved.plan.items[2].unlockDate, new Date(dues[1]).setHours(0, 0, 0, 0) + 86400000);
+  assert.strictEqual(app.isStageLocked(saved, saved.plan.items[0]), false);
+  assert.strictEqual(app.isStageLocked(saved, saved.plan.items[1]), true);
   // все этапы в исходном состоянии
   assert.ok(saved.plan.items.every(i => i.status === 'pending' && !i.lesson.material));
   // журнал пополнен

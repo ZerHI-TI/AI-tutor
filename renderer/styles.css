@@ -241,6 +241,14 @@ input:focus, select:focus { border-color: var(--accent); }
 .stage-desc { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .stage-due { font-size: 12px; color: var(--muted); margin-top: 6px; }
 .stage.overdue .stage-due { color: var(--bad); font-weight: 600; }
+.stage.locked { border-style: dashed; opacity: .75; }
+.stage.locked .stage-title { color: var(--muted); }
+.stage-lock {
+  display: flex; align-items: center; gap: 8px; margin-top: 14px;
+  padding: 10px 14px; border: 1px dashed var(--border); border-radius: 8px;
+  background: var(--bg3); color: var(--muted); font-size: 13px;
+}
+.stage-lock .icon { width: 15px; height: 15px; flex-shrink: 0; }
 
 /* Шаги урока внутри этапа */
 .lesson-steps { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
@@ -464,7 +472,7 @@ input:focus, select:focus { border-color: var(--accent); }
 /* ===== Роли моделей ===== */
 .role-row { margin-bottom: 14px; }
 .role-row .role-label { font-size: 13px; color: var(--text); margin-bottom: 6px; font-weight: 600; }
-.role-row .role-fields { display: flex; gap: 10px; }
+.role-row .role-fields { display: flex; flex-wrap: wrap; gap: 10px; }
 .role-row .role-fields input[type="text"] { flex: 1; }
 .role-row .role-fields input[type="number"] { width: 130px; }
 
@@ -572,6 +580,9 @@ input:focus, select:focus { border-color: var(--accent); }
   animation: toast-in .35s cubic-bezier(.2,1.4,.4,1);
 }
 .ach-toast.out { animation: toast-out .4s ease forwards; }
+.ach-toast { pointer-events: auto; }
+.update-toast { border-color: var(--good); }
+.update-toast .icon { color: var(--good); }
 .ach-toast .icon { width: 30px; height: 30px; color: var(--warn); flex-shrink: 0; }
 .ach-toast-title { font-weight: 800; font-size: 14px; }
 .ach-toast-sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
@@ -846,3 +857,20 @@ textarea.disc-textarea:focus { border-color: var(--accent); }
 .ach-card:hover .ach-del, .theme-card:hover .ach-del { opacity: 1; }
 .ach-card .ach-del:hover, .theme-card .ach-del:hover { color: var(--bad); background: var(--bg3); }
 .ach-card .ach-del .icon, .theme-card .ach-del .icon { width: 14px; height: 14px; margin: 0; }
+
+/* Картинки достижений и кнопка их генерации */
+.ach-img {
+  width: 64px; height: 64px; object-fit: cover; border-radius: 12px;
+  margin: 0 auto 8px; display: block; border: 1px solid var(--border);
+}
+.theme-card .ach-img { margin: 0 0 10px; }
+.ach-gen {
+  position: absolute; left: 6px; top: 6px; z-index: 2;
+  width: 24px; height: 24px; border-radius: 6px; border: none; cursor: pointer;
+  background: var(--bg3); color: var(--muted); opacity: 0;
+  display: flex; align-items: center; justify-content: center;
+  transition: opacity .15s ease, color .15s ease;
+}
+.ach-gen .icon { width: 14px; height: 14px; margin: 0; }
+.ach-card:hover .ach-gen, .theme-card:hover .ach-gen { opacity: 1; }
+.ach-gen:hover { color: var(--accent); }

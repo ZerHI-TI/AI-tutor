@@ -84,7 +84,8 @@ const ROLES = {
   tasks:    { label: 'Задания и карточки',          defaultMax: 4096 },
   quiz:     { label: 'Тесты, экзамены, планы',      defaultMax: 4096 },
   chat:     { label: 'Чат с тьютором',              defaultMax: 4096 },
-  language: { label: 'Языковой инструктор (перевод, разбор, словарь)', defaultMax: 4096 }
+  language: { label: 'Языковой инструктор (перевод, разбор, словарь)', defaultMax: 4096 },
+  image:    { label: 'Картинки достижений (модель должна уметь генерировать изображения)', defaultMax: 4096, endpoint: 'Адрес генерации (необязательно), например https://plusvibeapi.ru/api/media/generate' }
 };
 
 function getRoleConfig(role) {
@@ -93,7 +94,8 @@ function getRoleConfig(role) {
   try { cfg = (JSON.parse(localStorage.getItem('api_roles') || '{}'))[role] || {}; } catch { /* пусто */ }
   return {
     model: (cfg.model && cfg.model.trim()) || settings.model,
-    maxTokens: +cfg.maxTokens > 0 ? +cfg.maxTokens : r.defaultMax
+    maxTokens: +cfg.maxTokens > 0 ? +cfg.maxTokens : r.defaultMax,
+    endpoint: (cfg.endpoint && cfg.endpoint.trim()) || ''
   };
 }
 
@@ -101,6 +103,7 @@ const DEFAULT_DISC_SETTINGS = {
   requireMaterial: true,
   requireTasks: true,
   requireCards: true,
+  lockStages: true,
   taskCount: 5,
   testQuestions: 5,
   passRatio: 67
@@ -308,6 +311,192 @@ function addThemeXP(discId, match, amount, source) {
   }
   saveAch(s);
   promoted.forEach(p => showAchToast('Ранг повышен!', `${p.title} — ${LEVEL_NAMES[p.level]}`, 'award'));
+}
+
+/* Списание XP тематическим ачивкам за просроченный этап плана.
+   У закрытой (locked) темы штрафуется резерв, у открытой — накопленный XP (не ниже нуля). */
+const OVERDUE_XP_PENALTY = 15;
+function removeThemeXP(discId, match, amount) {
+  const s = getAch();
+  const t = s.thematic[discId];
+  if (!t || !t.themes) return;
+  for (const th of t.themes) {
+    if (match !== 'all' && !(th.itemIdxs || []).includes(match)) continue;
+    if (th.locked) {
+      t.reserve = Math.max(0, (Number(t.reserve) || 0) - amount);
+      pushAchEvent(s, `«${th.title}»: −${amount} XP из резерва (просрочен этап)`, 'xp');
+    } else {
+      th.xp = Math.max(0, (th.xp || 0) - amount);
+      pushAchEvent(s, `«${th.title}»: −${amount} XP (просрочен этап)`, 'xp');
+    }
+  }
+  saveAch(s);
+}
+
+/* Штрафуем каждый этап, срок которого прошёл, один раз (флаг overduePenalized).
+   Вызывается при старте и при открытии дашборда, чтобы просрочка не оставалась незамеченной. */
+function checkOverduePenalties() {
+  const now = Date.now();
+  let penalized = 0;
+  for (const d of store.disciplines) {
+    if (!d.plan) continue;
+    let changed = false;
+    d.plan.items.forEach((item, idx) => {
+      if (item.status === 'done' || item.overduePenalized || now <= item.dueDate) return;
+      item.overduePenalized = true;
+      changed = true;
+      penalized++;
+      removeThemeXP(d.id, idx, OVERDUE_XP_PENALTY);
+      addJournal(d, `Просрочен этап <strong>${escapeHtml(item.title)}</strong> — штраф −${OVERDUE_XP_PENALTY} XP`, 'fail');
+    });
+    if (changed) saveDiscipline(d);
+  }
+  if (penalized) showAchToast('Штраф за просрочку', `−${OVERDUE_XP_PENALTY} XP за ${penalized} просроченный этап`, 'alert');
+  return penalized;
+}
+
+/* Проверяем, что URL реально отдаёт картинку (data:, http(s):). Через fetch —
+   так же, как идут остальные запросы приложения. */
+async function verifyImageUrl(url, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct && !ct.startsWith('image/')) throw new Error('content-type: ' + ct);
+    return url;
+  } catch (e) {
+    throw new Error('Ссылка на картинку недоступна: ' + (controller.signal.aborted ? 'не ответила за 30 секунд' : e.message));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* Генерация через эндпоинт генерации изображений. Поддержаны два формата ответа:
+   — OpenAI-стиль /images/generations: {data:[{url} | {b64_json}]} — результат сразу;
+   — асинхронный медиа-API plusvibe (https://plusvibeapi.ru/docs/media-generation):
+     POST возвращает {jobId}, результат опрашиваем до status:"success". */
+async function generateAchImageMediaApi(endpoint, model, prompt) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(settings.apiKey ? { 'Authorization': 'Bearer ' + settings.apiKey } : {})
+  };
+  // Тело зависит от типа endpoint'а:
+  // — OpenAI-стиль /v1/images/generations принимает СТРОГО model/prompt/n/size/quality/response_format,
+  //   любое другое поле (например opts) отклоняется с 400;
+  // — асинхронный медиа-API /api/media/generate принимает model/prompt/opts.
+  const isOpenAIImages = /images\/generations/i.test(endpoint);
+  const body = isOpenAIImages
+    ? { model, prompt, n: 1, size: '1024x1024', response_format: 'url' }
+    : { model, prompt, opts: { aspect_ratio: '1:1' } };
+  const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  // при 504 (image_generation_timeout) id задачи приходит в заголовке — генерация продолжается
+  const headerJobId = res.headers.get('x-pv-media-job-id');
+  if (!res.ok && !headerJobId) {
+    let msg = (data.error && (data.error.message || data.error)) || data.message || ('HTTP ' + res.status);
+    // понятная расшифровка типовых отказов медиа-API
+    if (/image_url|исходн(ый|ого) файл/i.test(String(msg))) {
+      msg += '\n\nЭта модель работает в режиме «доработки картинки» (image-to-image) и не умеет рисовать с нуля. Выберите в роли «Картинки достижений» text-to-image модель (например nano-banana, gpt-image-2 или flux-2).';
+    }
+    throw new Error('Не удалось запустить генерацию картинки: ' + msg);
+  }
+  const fail = (msg) => { appLog('ach_image_fail', `${endpoint}: ${msg}`); throw new Error(msg); };
+  // 1) OpenAI-стиль: {data:[{url} | {b64_json}]}
+  const item = Array.isArray(data.data) && data.data[0];
+  if (item && (item.url || item.b64_json)) {
+    const url = item.url || ('data:image/png;base64,' + item.b64_json);
+    try { await verifyImageUrl(url); } catch (e) { fail(`${e.message} (${url.slice(0, 160)})`); }
+    return url;
+  }
+  // 2) Асинхронный медиа-API: {ok, jobId} или 504 с id в заголовке
+  const jobId = data.jobId || headerJobId;
+  if (!jobId) {
+    fail('Неожиданный ответ генерации: ' + JSON.stringify(data).slice(0, 300));
+  }
+  // адрес опроса задачи: тот же origin, путь /api/media/jobs/{id}
+  let origin = endpoint;
+  try { origin = new URL(endpoint).origin; } catch { /* оставляем как есть */ }
+  const jobsBase = origin === endpoint ? endpoint.replace(/\/generate\/?$/, '/jobs') : origin + '/api/media/jobs';
+  const deadline = Date.now() + 240000; // до 4 минут на генерацию
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 3000));
+    let j = null;
+    try {
+      const r2 = await fetch(`${jobsBase}/${jobId}`, { headers });
+      j = await r2.json();
+    } catch { /* сетевая ошибка — повторим опрос */ }
+    if (!j) continue;
+    if (j.status === 'success' && j.resultUrls && j.resultUrls.length) {
+      const url = j.resultUrls[0];
+      try { await verifyImageUrl(url); } catch (e) { fail(`${e.message} (${url.slice(0, 160)})`); }
+      return url;
+    }
+    if (j.status === 'fail' || j.status === 'failed') {
+      fail('Генерация картинки не удалась: ' + (j.failMsg || j.error || 'ошибка провайдера'));
+    }
+  }
+  fail('Генерация картинки заняла больше 4 минут. Попробуйте ещё раз.');
+}
+
+/* Скачиваем картинку по ссылке и ужимаем до dataURL (максимум maxSize px).
+   Внешние ссылки (у plusvibe — 5 дней жизни, защита от хотлинка по Referer) в хранилище
+   сохранять нельзя — через <img> с referer file:// они могут не открываться. */
+async function imageUrlToDataUrl(url, maxSize = 256) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const blob = await res.blob();
+  const bmp = await createImageBitmap(blob);
+  try {
+    const scale = Math.min(1, maxSize / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    return canvas.toDataURL('image/png');
+  } finally {
+    if (bmp.close) bmp.close();
+  }
+}
+
+/* Генерация картинки достижения через модель из роли 'image'.
+   Адрес медиа-API берём из поля «Адрес генерации»; если пусто — для plusvibe подставляем
+   /api/media/generate автоматически, для остальных — markdown-ссылка из чат-ответа. */
+async function generateAchImage(name, desc) {
+  const rc = getRoleConfig('image');
+  const prompt = `Иконка достижения для учебной платформы: «${name}» — ${desc || 'учебное достижение'}. Плоская векторная иллюстрация, тёмный фон, яркие акценты, без текста.`;
+  // автоопределение: у plusvibe медиа-API живёт на корне сайта, а не под /v1
+  const endpoint = rc.endpoint || (/plusvibeapi\.ru/i.test(settings.baseUrl)
+    ? settings.baseUrl.replace(/\/v1\/?$/, '') + '/api/media/generate' : '');
+  if (endpoint) {
+    const url = await generateAchImageMediaApi(endpoint, rc.model, prompt);
+    return imageUrlToDataUrl(url); // храним локальную копию, а не внешнюю ссылку
+  }
+  const raw = await callAI([
+    { role: 'system', content: 'Ты генерируешь изображения для достижений учебной платформы. Отвечай ТОЛЬКО прямой ссылкой на изображение (URL, оканчивающийся на .png, .jpg, .webp) или data:image URL — без пояснений и текста.' },
+    { role: 'user', content: `Нарисуй иконку достижения: «${name}» — ${desc || 'учебное достижение'}. Стиль: плоская векторная иллюстрация, тёмный фон, яркие акценты, без текста на картинке.` }
+  ], { role: 'image', temperature: 0.8 });
+  // нормализуем ответ: убираем markdown-ограждение, html-сущности, кавычки и хвосты
+  let t = raw.trim()
+    .replace(/^```[\w-]*\s*/, '').replace(/\s*```$/, '')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'");
+  const m = t.match(/\!\[[^\]]*\]\(\s*<?([^>\s)]+)>?\s*\)/i)
+    || t.match(/\b(https?:\/\/[^\s'"<>]+?\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s'"<>]*)?)/i)
+    || t.match(/\b(data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+)/i);
+  if (!m) {
+    appLog('ach_image_fail', `модель вернула: ${raw.slice(0, 300)}`);
+    throw new Error('Модель не вернула картинку. В настройках роли «Картинки достижений» должна быть выбрана модель, умеющая генерировать изображения.');
+  }
+  const url = m[1].replace(/[\s'"<>)]+$/, '');
+  try {
+    await verifyImageUrl(url);
+    return await imageUrlToDataUrl(url); // храним локальную копию, а не внешнюю ссылку
+  } catch (e) {
+    appLog('ach_image_fail', `ссылка не грузится: ${url.slice(0, 200)}`);
+    throw new Error(e.message + ' Модель вернула нерабочую ссылку — попробуйте сгенерировать ещё раз или смените модель для роли «Картинки достижений».');
+  }
 }
 
 /* Открытие центральной тематической ачивки после сдачи экзамена:
@@ -871,6 +1060,7 @@ function showError(container, e) {
   container.appendChild(div);
 }
 function fmtDate(d) { return new Date(d).toLocaleDateString('ru-RU'); }
+function startOfDay(ts) { const dt = new Date(ts); dt.setHours(0, 0, 0, 0); return dt.getTime(); }
 function el(html) {
   const t = document.createElement('template');
   t.innerHTML = html.trim();
@@ -1328,6 +1518,28 @@ function tierPips(level) {
     `<i class="tier-pip t${i}${level >= i ? ' on' : ''}" title="${LEVEL_NAMES[i]}"></i>`).join('')}</span>`;
 }
 
+/* Кнопка «Сгенерировать картинку» на карточке достижения.
+   get/set — чтение и сохранение URL картинки в хранилище достижений. */
+function addAchImageBtn(card, get, set, name, desc) {
+  const btn = el('<button class="ach-gen" title="Сгенерировать картинку достижения (ИИ)"><span class="icon" data-icon="sparkles"></span></button>');
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    btn.disabled = true;
+    showLoader(`Рисую картинку для «${name}»...`);
+    try {
+      const url = await generateAchImage(name, desc);
+      set(url);
+      hideLoader();
+      renderProfile();
+    } catch (err) {
+      hideLoader();
+      notifyError(err.message);
+      btn.disabled = false;
+    }
+  });
+  card.appendChild(btn);
+}
+
 function renderProfile() {
   const root = document.getElementById('view-profile');
   root.innerHTML = '';
@@ -1405,6 +1617,7 @@ function renderProfile() {
         : (reserve ? `<div class="theme-xp" style="color:var(--muted)">в резерве: ${reserve} XP</div>` : '');
       const card = el(`<div class="theme-card lvl${lvl}${th.locked ? ' locked' : ''}">
         <button class="ach-del" title="Удалить тематическую ачивку"><span class="icon" data-icon="trash"></span></button>
+        ${th.image ? `<img class="ach-img" src="${th.image}" alt="" onerror="this.remove()">` : ''}
         <div class="theme-title">${escapeHtml(th.title)}</div>
         ${th.desc ? `<div class="theme-rank-name" style="margin-bottom:8px">${escapeHtml(th.desc)}</div>` : ''}
         <div class="theme-rank">${tierPips(lvl)}<span class="theme-rank-name">${th.locked ? 'закрыто' : LEVEL_NAMES[lvl]}</span></div>
@@ -1412,6 +1625,12 @@ function renderProfile() {
         <div class="theme-xp">${th.xp} XP${!th.locked && nextXp ? ` · до «${LEVEL_NAMES[lvl + 1]}»: ${nextXp - th.xp}` : !th.locked ? ' · максимум' : ''}</div>
         ${lockedNote}
       </div>`);
+      addAchImageBtn(card, () => th.image, (url) => {
+        const st = getAch();
+        const tt = st.thematic[discId];
+        const th2 = tt && (tt.themes || []).find(x => x.id === th.id);
+        if (th2) { th2.image = url; saveAch(st); }
+      }, th.title, th.desc);
       card.querySelector('.ach-del').addEventListener('click', e => {
         e.stopPropagation();
         showConfirmModal('Удалить тематическую ачивку?', `«${th.title}» пропадёт из профиля вместе с накопленными ${th.xp} XP${reserve ? ` и резервом (${reserve} XP)` : ''}, а тема исчезнет из «Практики» (старые сессии заданий сохранятся, но XP больше начисляться не будет). Это действие необратимо.`, () => {
@@ -1438,13 +1657,20 @@ function renderProfile() {
   for (const a of GENERIC_ACHIEVEMENTS) {
     const got = s.unlocked[a.id];
     const hidden = a.secret && !got;
+    const img = (s.images || {})[a.id];
     const card = el(`<div class="ach-card${got ? ' unlocked' : ''}${hidden ? ' secret' : ''}" title="${got ? 'Получено ' + fmtDate(got) : hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}">
       ${got ? '<button class="ach-del" title="Удалить достижение"><span class="icon" data-icon="trash"></span></button>' : ''}
-      <span class="icon" data-icon="${got ? a.icon : 'lock'}"></span>
+      ${got && img ? `<img class="ach-img" src="${img}" alt="" onerror="this.remove()">` : `<span class="icon" data-icon="${got ? a.icon : 'lock'}"></span>`}
       <div class="ach-name">${hidden ? '???' : escapeHtml(a.name)}</div>
       <div class="ach-desc">${hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}</div>
     </div>`);
     if (got) {
+      addAchImageBtn(card, () => (getAch().images || {})[a.id], (url) => {
+        const st = getAch();
+        st.images = st.images || {};
+        st.images[a.id] = url;
+        saveAch(st);
+      }, a.name, a.desc);
       card.querySelector('.ach-del').addEventListener('click', e => {
         e.stopPropagation();
         showConfirmModal('Удалить достижение?', `«${a.name}» пропадёт из профиля (XP за неё будет вычтен). Повторно ачивку можно заработать снова.`, () => {
@@ -1462,20 +1688,33 @@ function renderProfile() {
     const disc = getDiscipline(discId);
     for (const b of (t.bonus || [])) {
       const got = b.unlocked || null;
-      grid.appendChild(el(`<div class="ach-card${got ? ' unlocked' : ''}" title="${got ? 'Получено ' + fmtDate(got) : 'Выдаётся за закрытие этапов плана'}">
-        <span class="icon" data-icon="${got ? 'award' : 'lock'}"></span>
+      const card = el(`<div class="ach-card${got ? ' unlocked' : ''}" title="${got ? 'Получено ' + fmtDate(got) : 'Выдаётся за закрытие этапов плана'}">
+        ${got && b.image ? `<img class="ach-img" src="${b.image}" alt="" onerror="this.remove()">` : `<span class="icon" data-icon="${got ? 'award' : 'lock'}"></span>`}
         <div class="ach-name">${escapeHtml(b.title)}</div>
         <div class="ach-desc">${disc ? escapeHtml(disc.name) + ' · ' : ''}${escapeHtml(b.desc || '')}</div>
-      </div>`));
+      </div>`);
+      addAchImageBtn(card, () => b.image, (url) => {
+        const st = getAch();
+        const tt = st.thematic[discId];
+        const b2 = tt && (tt.bonus || []).find(x => x.id === b.id);
+        if (b2) { b2.image = url; saveAch(st); }
+      }, b.title, b.desc);
+      grid.appendChild(card);
     }
   }
   // Ачивки за завершённые проекты
   for (const a of (s.projectAch || [])) {
-    grid.appendChild(el(`<div class="ach-card unlocked" title="Получено ${fmtDate(a.ts)}">
-      <span class="icon" data-icon="${a.icon || 'layers'}"></span>
+    const card = el(`<div class="ach-card unlocked" title="Получено ${fmtDate(a.ts)}">
+      ${a.image ? `<img class="ach-img" src="${a.image}" alt="" onerror="this.remove()">` : `<span class="icon" data-icon="${a.icon || 'layers'}"></span>`}
       <div class="ach-name">${escapeHtml(a.name)}</div>
       <div class="ach-desc">${escapeHtml(a.desc || '')}</div>
-    </div>`));
+    </div>`);
+    addAchImageBtn(card, () => a.image, (url) => {
+      const st = getAch();
+      const a2 = (st.projectAch || []).find(x => x.id === a.id);
+      if (a2) { a2.image = url; saveAch(st); }
+    }, a.name, a.desc);
+    grid.appendChild(card);
   }
   genBlock.appendChild(grid);
   root.appendChild(genBlock);
@@ -1499,6 +1738,7 @@ function renderProfile() {
 
 /* ================= Дашборд «Сегодня» ================= */
 function renderDashboard() {
+  checkOverduePenalties(); // списание XP за просроченные этапы
   const root = document.getElementById('view-dashboard');
   root.innerHTML = '';
   const list = store.disciplines;
@@ -1704,21 +1944,32 @@ async function generatePlan(d, form) {
     const rawItems = validatePlanItems(data);
     if (!rawItems.length) throw new Error('Модель вернула план без корректных этапов. Попробуйте ещё раз.');
     const now = Date.now();
-    d.plan = {
-      goal, deadline, hoursPerDay: hours, createdAt: now,
-      summary: asStr(data.summary),
-      items: rawItems.map((it, i) => ({
+    let prevDays = 0;
+    const items = rawItems.map((it, i) => {
+      const minDay = i === 0 ? 1 : prevDays + 1;
+      const days = Math.min(Math.max(it.days, minDay), Math.max(minDay, daysTotal));
+      prevDays = days;
+      return {
         id: 'item_' + i,
         title: it.title,
         description: it.description,
-        dueDate: now + Math.min(it.days, daysTotal) * 86400000,
+        dueDate: now + days * 86400000,
+        unlockDate: null,
         status: 'pending',
         attempts: 0,
         score: null,
         completedAt: null,
         lesson: { material: false, tasks: false, cards: false },
         materialText: null
-      }))
+      };
+    });
+    items.forEach((it, i) => {
+      it.unlockDate = i === 0 ? 0 : stageUnlockDate({ plan: { items } }, it);
+    });
+    d.plan = {
+      goal, deadline, hoursPerDay: hours, createdAt: now,
+      summary: asStr(data.summary),
+      items
     };
     saveDiscipline(d);
     addJournal(d, `Создан план: <strong>${escapeHtml(goal)}</strong>, дедлайн ${fmtDate(deadline)}`, 'pass');
@@ -1743,7 +1994,25 @@ function lessonSteps(d) {
   return steps;
 }
 
+function stageUnlockDate(d, item) {
+  if (Number.isFinite(item.unlockDate)) return item.unlockDate;
+  const items = d && d.plan && Array.isArray(d.plan.items) ? d.plan.items : null;
+  if (!items) return 0;
+  const idx = items.findIndex(x => x === item || x.id === item.id);
+  if (idx <= 0) return 0;
+  const prevDue = +items[idx - 1].dueDate;
+  if (!Number.isFinite(prevDue)) return 0;
+  return Math.min(startOfDay(prevDue) + 86400000, +item.dueDate || Infinity);
+}
+
+function isStageLocked(d, item, now = Date.now()) {
+  if (!item || item.status === 'done') return false;
+  if (!d.settings || d.settings.lockStages === false) return false;
+  return now < stageUnlockDate(d, item);
+}
+
 function stepUnlocked(d, item, stepId) {
+  if (isStageLocked(d, item)) return false;
   // Проверка всегда доступна — не обязательно проходить все предыдущие шаги
   if (stepId === 'test') return true;
   const steps = lessonSteps(d);
@@ -1757,7 +2026,9 @@ function stepUnlocked(d, item, stepId) {
 
 function renderStage(d, item, idx, today) {
   const overdue = item.status !== 'done' && today > item.dueDate;
-  const stage = el(`<div class="stage${overdue ? ' overdue' : ''}${item.status === 'done' ? ' done' : ''}">
+  const locked = isStageLocked(d, item, today);
+  const unlockDate = stageUnlockDate(d, item);
+  const stage = el(`<div class="stage${overdue ? ' overdue' : ''}${item.status === 'done' ? ' done' : ''}${locked ? ' locked' : ''}">
     <div class="stage-top">
       <div class="stage-num">${item.status === 'done' ? '✓' : idx + 1}</div>
       <div class="stage-body">
@@ -1765,7 +2036,7 @@ function renderStage(d, item, idx, today) {
         <div class="stage-desc">${escapeHtml(item.description)}</div>
         <div class="stage-due">${item.status === 'done'
           ? `Закрыто ${fmtDate(item.completedAt)} · тест: ${item.score} (попыток: ${item.attempts})`
-          : `${overdue ? 'Просрочено! ' : ''}Срок: ${fmtDate(item.dueDate)}${item.attempts ? ' · неудачных попыток: ' + item.attempts : ''}`}</div>
+          : `${overdue ? 'Просрочено! ' : ''}Срок: ${fmtDate(item.dueDate)}${locked ? ` · откроется ${fmtDate(unlockDate)}` : ''}${item.attempts ? ' · неудачных попыток: ' + item.attempts : ''}`}</div>
       </div>
     </div>
   </div>`);
@@ -1778,7 +2049,9 @@ function renderStage(d, item, idx, today) {
   });
   top.appendChild(askBtn);
 
-  if (item.status !== 'done') {
+  if (locked) {
+    stage.appendChild(el(`<div class="stage-lock"><span class="icon" data-icon="lock"></span>Этап откроется ${fmtDate(unlockDate)}. Следующий блок станет доступен по расписанию, чтобы материал успел усвоиться.</div>`));
+  } else if (item.status !== 'done') {
     const stepsRow = el('<div class="lesson-steps"></div>');
     for (const st of lessonSteps(d)) {
       const doneStep = st.id === 'test' ? item.status === 'done' : item.lesson[st.id];
@@ -1813,6 +2086,7 @@ function workspaceOf(stage) {
 }
 
 async function openLessonStep(d, item, stepId, stage) {
+  if (isStageLocked(d, item)) return;
   const ws = workspaceOf(stage);
   stage._openStep = stepId;
   const s = d.settings;
@@ -2313,13 +2587,15 @@ function comboNumberField(anchor, { presets, value, min, max, label }) {
 
 /* ---------- Вкладка «Настройки дисциплины» ---------- */
 function renderDiscSettingsTab(root, d) {
-  const s = d.settings;
+  const s = { ...DEFAULT_DISC_SETTINGS, ...d.settings };
   const g = el(`<div class="settings-group">
     <h3>Сценарий урока</h3>
     <p class="hint">Какие шаги обязательны перед проверкой. Проверка обязательна всегда.</p>
     <label class="check-row"><input type="checkbox" id="s-material" ${s.requireMaterial ? 'checked' : ''}> Материал</label>
     <label class="check-row"><input type="checkbox" id="s-tasks" ${s.requireTasks ? 'checked' : ''}> Задания</label>
     <label class="check-row"><input type="checkbox" id="s-cards" ${s.requireCards ? 'checked' : ''}> Флешкарты</label>
+    <label class="check-row"><input type="checkbox" id="s-lock-stages" ${s.lockStages ? 'checked' : ''}> Блокировать следующие этапы до наступления срока</label>
+    <p class="hint">Каждый следующий этап откроется на следующий день после срока предыдущего — чтобы не пройти весь курс за раз, а успеть усвоить материал.</p>
     <div class="row">
       <label>Количество заданий <span id="s-taskcount-combo"></span></label>
       <label>Вопросов в проверке <span id="s-testq-combo"></span></label>
@@ -2348,6 +2624,7 @@ function renderDiscSettingsTab(root, d) {
     d.settings.requireMaterial = g.querySelector('#s-material').checked;
     d.settings.requireTasks = g.querySelector('#s-tasks').checked;
     d.settings.requireCards = g.querySelector('#s-cards').checked;
+    d.settings.lockStages = g.querySelector('#s-lock-stages').checked;
     d.settings.taskCount = getTaskCount();
     d.settings.testQuestions = getTestQ();
     d.settings.passRatio = getPass();
@@ -4212,10 +4489,12 @@ document.getElementById('settings-save').addEventListener('click', () => {
   for (const role of Object.keys(ROLES)) {
     const m = document.getElementById('role-model-' + role);
     const t = document.getElementById('role-max-' + role);
-    if (m && (m.value.trim() || (t && t.value.trim()))) {
+    const e = document.getElementById('role-endpoint-' + role);
+    if (m && (m.value.trim() || (t && t.value.trim()) || (e && e.value.trim()))) {
       roles[role] = {};
       if (m.value.trim()) roles[role].model = m.value.trim();
       if (t && t.value.trim()) roles[role].maxTokens = +t.value.trim();
+      if (e && e.value.trim()) roles[role].endpoint = e.value.trim();
     }
   }
   localStorage.setItem('api_roles', JSON.stringify(roles));
@@ -4237,6 +4516,7 @@ function renderRolesForm() {
       <div class="role-fields">
         <input id="role-model-${role}" type="text" placeholder="основная модель" value="${escapeHtml(cfg.model || '')}">
         <input id="role-max-${role}" type="number" min="256" step="256" placeholder="${r.defaultMax}" value="${cfg.maxTokens || ''}" title="Макс. токенов ответа">
+        ${r.endpoint ? `<input id="role-endpoint-${role}" type="text" placeholder="${escapeHtml(r.endpoint)}" value="${escapeHtml(cfg.endpoint || '')}" style="flex-basis:100%" title="Полный адрес endpoint генерации. Пусто — определяется автоматически по Base URL.">` : ''}
       </div>
     </div>`));
   }
@@ -4376,17 +4656,60 @@ function compareVersions(a, b) {
     verEl.textContent = 'Не удалось определить версию.';
   }
 
+  const fetchRemoteVersion = async () => {
+    const res = await fetch(UPDATE_REPO_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return (await res.json()).version;
+  };
+
+  const runUpdate = async (onStatus) => {
+    onStatus('Скачиваю обновление... Приложение перезапустится автоматически.');
+    try {
+      const r = await window.tutor.updateApp();
+      if (!r.ok) { onStatus('Ошибка обновления: ' + (r.error || ''), 'err'); return false; }
+      if (!r.updated) { onStatus('Уже последняя версия.'); return false; }
+      return true;
+    } catch (e) {
+      onStatus('Ошибка обновления: ' + e.message, 'err');
+      return false;
+    }
+  };
+
+  /* Всплывающее уведомление о новой версии с кнопкой обновления */
+  function showUpdateToast(remoteVersion) {
+    if (document.getElementById('update-toast')) return;
+    let wrap = document.getElementById('ach-toasts');
+    if (!wrap) {
+      wrap = el('<div id="ach-toasts" class="ach-toasts"></div>');
+      document.body.appendChild(wrap);
+    }
+    const t = el(`<div id="update-toast" class="ach-toast update-toast">
+      <span class="icon">${icon('download')}</span>
+      <div>
+        <div class="ach-toast-title">Доступна новая версия: ${escapeHtml(remoteVersion)}</div>
+        <div class="ach-toast-sub">Обновите приложение до последней версии</div>
+      </div>
+      <button class="btn small primary update-toast-btn">Обновить</button>
+    </div>`);
+    wrap.appendChild(t);
+    const btn = t.querySelector('.update-toast-btn');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const ok = await runUpdate((text) => { t.querySelector('.ach-toast-sub').textContent = text; });
+      if (!ok) btn.disabled = false;
+    });
+  }
+
   let remote = null;
   checkBtn.addEventListener('click', async () => {
     setMsg('Проверяю наличие обновлений...');
     checkBtn.disabled = true;
     try {
-      const res = await fetch(UPDATE_REPO_URL + '?t=' + Date.now(), { cache: 'no-store' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      remote = (await res.json()).version;
+      remote = await fetchRemoteVersion();
       if (current && remote && compareVersions(remote, current) > 0) {
         setMsg(`Доступна новая версия: ${remote}.`, 'ok');
         runBtn.classList.remove('hidden');
+        showUpdateToast(remote);
       } else {
         setMsg('У вас последняя версия.');
         runBtn.classList.add('hidden');
@@ -4398,17 +4721,22 @@ function compareVersions(a, b) {
   });
 
   runBtn.addEventListener('click', async () => {
-    setMsg('Скачиваю обновление... Приложение перезапустится автоматически.');
     runBtn.disabled = true;
-    try {
-      const r = await window.tutor.updateApp();
-      if (!r.ok) { setMsg('Ошибка обновления: ' + (r.error || ''), 'err'); runBtn.disabled = false; }
-      else if (!r.updated) { setMsg('Уже последняя версия.'); runBtn.disabled = false; }
-    } catch (e) {
-      setMsg('Ошибка обновления: ' + e.message, 'err');
-      runBtn.disabled = false;
-    }
+    const ok = await runUpdate(setMsg);
+    if (!ok) runBtn.disabled = false;
   });
+
+  // Автопроверка обновления при запуске приложения — без навязчивых ошибок, если сети нет
+  (async () => {
+    try {
+      const r = await fetchRemoteVersion();
+      if (current && r && compareVersions(r, current) > 0) {
+        setMsg(`Доступна новая версия: ${r}.`, 'ok');
+        runBtn.classList.remove('hidden');
+        showUpdateToast(r);
+      }
+    } catch { /* офлайн или репозиторий недоступен — молчим */ }
+  })();
 })();
 
 /* ================= Практика =================
@@ -4932,6 +5260,7 @@ function renderProject() {
 
 /* ================= Инициализация ================= */
 hydrateIcons(document);
+checkOverduePenalties(); // штраф XP за этапы, просроченные с прошлого запуска
 updateApiStatus();
 applyAppearance();
 navigate('dashboard');
