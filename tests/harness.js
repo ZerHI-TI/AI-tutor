@@ -1,6 +1,6 @@
 'use strict';
-// Харнесс: поднимает renderer/index.html в jsdom и выполняет настоящий renderer/app.js
-// в изолированном VM-контексте с моком fetch.
+// Харнесс: поднимает renderer/index.html в jsdom и выполняет подключённые скрипты
+// в изолированном VM-контексте с моком fetch, в том же порядке, что и Electron.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -73,9 +73,17 @@ function createApp(fetchImpl) {
   sandbox.module = { exports: {} };
   sandbox.globalThis = sandbox;
 
-  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const rendererDir = path.join(__dirname, '..', 'renderer');
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)]
+    .map(match => match[1])
+    .filter(src => !src.startsWith('../node_modules/'));
+  if (scripts.at(-1) !== 'app.js') throw new Error('Не найдены скрипты рендерера в index.html');
   const context = vm.createContext(sandbox);
-  vm.runInContext(src + `\n;module.exports = { ${EXPORTED.join(', ')} };`, context, { filename: 'app.js' });
+  for (const script of scripts) {
+    const src = fs.readFileSync(path.join(rendererDir, script), 'utf8');
+    vm.runInContext(src, context, { filename: script });
+  }
+  vm.runInContext(`;module.exports = { ${EXPORTED.join(', ')} };`, context, { filename: 'test-exports.js' });
 
   return { app: sandbox.module.exports, window, document: window.document, calls, dom, blobs };
 }

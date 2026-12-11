@@ -269,8 +269,12 @@ input:focus, select:focus { border-color: var(--accent); }
   margin-top: 16px; border-top: 1px solid var(--border); padding-top: 16px;
 }
 .lesson-workspace h3 { font-size: 16px; margin-bottom: 10px; color: var(--accent); }
-.tasks-done-row { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+.tasks-done-row { margin-top: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .tasks-done-row .ok-note { color: var(--good); font-size: 13px; }
+.regen-panel { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.regen-label { display: block; font-size: 13px; font-weight: 600; }
+.regen-instructions { display: block; margin-top: 8px; font-family: inherit; line-height: 1.5; }
+.regen-panel > .hint { margin-top: 6px; }
 
 /* ===== Задания ===== */
 .task-card { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 12px; }

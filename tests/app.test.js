@@ -929,6 +929,97 @@ test('anki: экспорт TSV — табы и переносы очищены',
   assert.strictEqual(text, 'Вопрос с табом\tОтвет<br>с переносом');
 });
 
+/* ============ Генерация по материалу и правкам пользователя ============ */
+test('задания: материал передаётся в каждой порции, перегенерация учитывает правки', async () => {
+  let call = 0;
+  const prompts = [];
+  const { app, document } = createApp(async (url, opts) => {
+    call++;
+    const body = JSON.parse(opts.body);
+    prompts.push(body.messages[1].content);
+    const tasks = [
+      { question: `Вопрос ${call}А`, answer: 'решение' },
+      { question: `Вопрос ${call}Б`, answer: 'решение' }
+    ];
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ tasks }) } }] }), text: async () => '' };
+  });
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  fresh.settings.taskCount = 3;
+  const item = fresh.plan.items[0];
+  item.lesson.material = true;
+  item.materialText = '## Массивы\nИндексы начинаются с нуля. Последний индекс равен длине минус один.';
+  app.saveDiscipline(fresh);
+  const stage = stageEl(document);
+
+  await app.openLessonStep(fresh, item, 'tasks', stage);
+  assert.strictEqual(call, 2);
+  for (const prompt of prompts) {
+    assert.match(prompt, /Индексы начинаются с нуля/);
+    assert.match(prompt, /Основывайся прежде всего на учебном материале/);
+    assert.ok(!prompt.includes('Правки пользователя'));
+  }
+  assert.ok(stage.querySelector('.tasks-regen-note'));
+
+  stage.querySelector('.tasks-regen-note').value = 'Добавь задачи на выход за границы массива и примеры на Python.';
+  const regen = [...stage.querySelector('.regen-panel').querySelectorAll('button')]
+    .find(b => b.textContent.includes('Сгенерировать заново'));
+  regen.click();
+  assert.ok(document.querySelector('.modal-overlay'));
+  assert.strictEqual(call, 2, 'до подтверждения новый запрос не отправляется');
+  assert.strictEqual(app.getDiscipline(d.id).plan.items[0].tasksData[0].question, 'Вопрос 1А');
+
+  document.querySelector('.modal-yes').click();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.strictEqual(call, 4);
+  for (const prompt of prompts.slice(2)) {
+    assert.match(prompt, /Индексы начинаются с нуля/);
+    assert.match(prompt, /Добавь задачи на выход за границы массива и примеры на Python/);
+  }
+  const saved = app.getDiscipline(d.id).plan.items[0];
+  assert.strictEqual(saved.tasksData.length, 3);
+  assert.strictEqual(saved.tasksData[0].question, 'Вопрос 3А');
+  assert.ok(!document.querySelector('.modal-overlay'));
+});
+
+test('флешкарты: перегенерация передаёт материал и правки и сбрасывает прогресс', async () => {
+  const prompts = [];
+  const { app, document } = createApp(async (url, opts) => {
+    prompts.push(JSON.parse(opts.body).messages[1].content);
+    const cards = [{ front: 'Что сохраняет замыкание?', back: 'Лексическое окружение функции.' }];
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ cards }) } }] }), text: async () => '' };
+  });
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  const item = fresh.plan.items[0];
+  item.materialText = 'Замыкание — функция вместе с её лексическим окружением.';
+  item.cardsData = [{ front: 'Старая карточка', back: 'Старый ответ' }];
+  item.cardsReviewed = [0];
+  item.lesson.cards = true;
+  app.saveDiscipline(fresh);
+  const stage = stageEl(document);
+  await app.openLessonStep(fresh, item, 'cards', stage);
+
+  assert.ok(stage.querySelector('.cards-regen-note'));
+  stage.querySelector('.cards-regen-note').value = 'Оставь только определения, убери вопросы о синтаксисе.';
+  const regen = [...stage.querySelector('.regen-panel').querySelectorAll('button')]
+    .find(b => b.textContent.includes('Сгенерировать заново'));
+  regen.click();
+  document.querySelector('.modal-yes').click();
+  await new Promise(r => setImmediate(r));
+
+  assert.ok(prompts.length > 0);
+  for (const prompt of prompts) {
+    assert.match(prompt, /Замыкание — функция вместе с её лексическим окружением/);
+    assert.match(prompt, /Оставь только определения, убери вопросы о синтаксисе/);
+  }
+  const saved = app.getDiscipline(d.id).plan.items[0];
+  assert.strictEqual(saved.cardsData[0].front, 'Что сохраняет замыкание?');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(saved.cardsReviewed)), []);
+  assert.strictEqual(saved.lesson.cards, false);
+});
+
 /* ============ Ремонт обрезанного JSON (лимит токенов) ============ */
 test('parseJSON: обрыв посередине второго задания — первое спасается', () => {
   const { app } = createApp();
