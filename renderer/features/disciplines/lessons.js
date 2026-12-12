@@ -188,7 +188,14 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
     let made = item.tasksData.length;
     const asked = item.tasksData.map(t => String(t.question)); // против повторов
     const acceptedCount = () => item.tasksData.filter(t => t.accepted).length;
-    const tasksCtx = { onChange: () => { saveDiscipline(d); updateProgress(); } };
+    // XP за принятые ИИ ответы начисляется теме этапа; ИИ сам назначает базовый XP (1-14) по сложности задания
+    const xpMatch = (() => { const i = (d.plan && d.plan.items || []).findIndex(x => x === item || x.id === item.id); return i >= 0 ? i : 'all'; })();
+    let countedXP = item.tasksData.reduce((a, t) => a + earnedXP(t), 0);
+    const tasksCtx = { onChange: () => {
+      saveDiscipline(d); updateProgress();
+      const now = item.tasksData.reduce((a, t) => a + earnedXP(t), 0);
+      if (now > countedXP) { addThemeXP(d.id, xpMatch, now - countedXP, 'practice'); countedXP = now; }
+    } };
     const updateProgress = () => {
       if (item.tasksData.length >= total) {
         progress.textContent = `Готово: ${item.tasksData.length} заданий, принято ИИ: ${acceptedCount()} из ${item.tasksData.length}.`;
@@ -240,14 +247,14 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
         progress.textContent = `Генерация заданий: готово ${item.tasksData.length} из ${total}, создаю следующие ${n}...`;
         try {
           const data = await genJSON(
-            'Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"..."}]} без пояснений и лишнего текста. Пиши на русском.',
-            `Составь ровно ${n} практических заданий по теме «${item.title}» (дисциплина: ${d.name}; контекст этапа: ${item.description}). Каждое задание — строго ОДИН вопрос или ОДНА задача, без составных вопросов из нескольких частей («а также», «и кроме того»). К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим).` +
+            'Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"...","xp":N}]} без пояснений и лишнего текста. Пиши на русском.',
+            `Составь ровно ${n} практических заданий по теме «${item.title}» (дисциплина: ${d.name}; контекст этапа: ${item.description}). Каждое задание — строго ОДИН вопрос или ОДНА задача, без составных вопросов из нескольких частей («а также», «и кроме того»). К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания сам определи сложность и назначь поле xp — целое число от 1 до 14: простые задания 1-4, средние 5-10, трудные 11-14.` +
             lessonMaterialPrompt(item) + regenerationPrompt(regenNote) +
             (asked.length ? `\n\nНе повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.` : ''),
             'tasks'
           );
           const norm = q => String(q).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-          const raw = validateTasks(data);
+          const raw = validateTasks(data, { min: 1, max: 14 });
           const unique = raw.filter(t => !asked.some(a => norm(a) === norm(t.question)));
           const dropped = raw.length - unique.length;
           if (dropped > 0) {
