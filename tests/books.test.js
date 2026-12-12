@@ -288,3 +288,89 @@ test('бэкап: книги попадают в экспорт и восста�
   const t = await app2.bookTextStore.get('book_b_test');
   assert.strictEqual(t.chapters[0].text, 'текст');
 });
+
+test('matchChapterStartPage: находит начало главы несмотря на переносы и дефисы', () => {
+  const { app } = createApp();
+  const pages = [
+    'Обложка и оглавление книги',
+    'Вводные замечания перед началом основной части',
+    'Глава 2. Устойчивые\nалгорит- мы сортировки. Первый абзац главы содержит важные сведения.',
+    'Продолжение второй главы с примерами кода.',
+    'Глава 3. Финальные выводы и заключение.'
+  ];
+  const probes = [
+    'Глава 2. Устойчивые алгоритмы сортировки. Первый абзац главы содержит важные сведения.',
+    'Глава 2. Устойчивые\n\nалгоритмы сортировки. Первый абзац'
+  ];
+  assert.strictEqual(app.matchChapterStartPage(probes, pages), 2);
+  assert.strictEqual(app.matchChapterStartPage(['Продолжение второй главы с примерами кода'], pages, 2), 3);
+  assert.strictEqual(app.matchChapterStartPage(['Совершенно посторонний текст, которого нет на страницах'], pages), null);
+});
+
+
+function mockPdfJs(pageImpl, numPages = 3) {
+  const state = { destroyed: false, cleaned: [] };
+  const pdf = {
+    numPages,
+    getPage: async (n) => ({
+      getTextContent: async () => pageImpl(n),
+      getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
+      cleanup: () => { state.cleaned.push(n); }
+    }),
+    getOutline: async () => null,
+    destroy: async () => { state.destroyed = true; }
+  };
+  return {
+    state,
+    pdfjsLib: {
+      GlobalWorkerOptions: {},
+      OPS: { paintImageXObject: 1 },
+      getDocument: () => ({ promise: Promise.resolve(pdf) })
+    }
+  };
+}
+
+test('parsePdf: очищает ресурсы страниц и уничтожает worker pdf.js после разбора', async () => {
+  const { app, sandbox } = createApp();
+  const mock = mockPdfJs(n => ({ items: [{ str: 'Текст страницы ' + n, transform: [1, 0, 0, 1, 10, 700] }] }), 2);
+  sandbox.pdfjsLib = mock.pdfjsLib;
+  const r = await app.parsePdf(new ArrayBuffer(16));
+  assert.strictEqual(r.pages.length, 2);
+  assert.match(r.pages[0], /Текст страницы 1/);
+  assert.deepStrictEqual(mock.state.cleaned.sort(), [1, 2]);
+  assert.strictEqual(mock.state.destroyed, true);
+});
+
+test('parsePdf: уничтожает worker и очищает страницу даже при ошибке разбора', async () => {
+  const { app, sandbox } = createApp();
+  const mock = mockPdfJs(n => {
+    if (n === 1) throw new Error('битая страница');
+    return { items: [] };
+  });
+  sandbox.pdfjsLib = mock.pdfjsLib;
+  await assert.rejects(app.parsePdf(new ArrayBuffer(16)), /битая страница/);
+  assert.ok(mock.state.cleaned.includes(1));
+  assert.strictEqual(mock.state.destroyed, true);
+});
+
+test('extractPageImages: закрывает ImageBitmap после отрисовки в canvas', async () => {
+  const { app, window, sandbox } = createApp();
+  sandbox.pdfjsLib = { OPS: { paintImageXObject: 1 } };
+  let closed = false;
+  const origGetContext = window.HTMLCanvasElement.prototype.getContext;
+  const origToDataURL = window.HTMLCanvasElement.prototype.toDataURL;
+  window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage: () => {} });
+  window.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,AAAA';
+  try {
+    const page = {
+      getOperatorList: async () => ({ fnArray: [1], argsArray: [['img1']] }),
+      objs: { get: (name, cb) => cb({ width: 200, height: 100, bitmap: { close: () => { closed = true; } } }) }
+    };
+    const imgs = await app.extractPageImages(page);
+    assert.strictEqual(imgs.length, 1);
+    assert.strictEqual(closed, true);
+  } finally {
+    window.HTMLCanvasElement.prototype.getContext = origGetContext;
+    window.HTMLCanvasElement.prototype.toDataURL = origToDataURL;
+  }
+});

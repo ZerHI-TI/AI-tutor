@@ -2,6 +2,12 @@
 
 /* ================= Практика =================
    Генерация заданий по темам из тематических ачивок + по свободному запросу. */
+const DIFF_RANGES = {
+  easy:   { min: 1,  max: 4,  name: 'Легко' },
+  normal: { min: 5,  max: 10, name: 'Нормально' },
+  hard:   { min: 11, max: 14, name: 'Сложно' }
+};
+
 const store_practice = {
   get sessions() { try { return JSON.parse(localStorage.getItem('practice_sessions')) || []; } catch { return []; } },
   set sessions(v) { safeSet('practice_sessions', JSON.stringify(v)); }
@@ -21,6 +27,30 @@ function practiceTopics() {
   return topics;
 }
 
+function earnedXP(t) { // XP за задание: начисленное, а для старых сессий — базовое 1
+  if (!t.accepted) return 0;
+  return t.earnedXP != null ? t.earnedXP : (Math.max(1, Math.round(+(t.xp))) || 1);
+}
+
+/* Удаление задания из сессий практики. XP не пересчитываем и не отзываем:
+   за принятые ответы опыт уже начислен, задача удаляется только из списка. */
+function removePracticeTask(ownerSessions, task) {
+  for (const s of ownerSessions) {
+    const i = s.tasks.indexOf(task);
+    if (i >= 0) { s.tasks.splice(i, 1); break; }
+  }
+  const ss = store_practice.sessions;
+  for (const s of ownerSessions) {
+    const i = ss.findIndex(x => x.id === s.id);
+    if (i >= 0) {
+      if (s.tasks.length) ss[i] = s;
+      else ss.splice(i, 1); // сессия без заданий больше не нужна
+    }
+  }
+  store_practice.sessions = ss;
+  renderPractice();
+}
+
 function renderPractice() {
   const root = document.getElementById('view-practice');
   root.innerHTML = '';
@@ -34,8 +64,14 @@ function renderPractice() {
     <div class="controls">
       <input id="pr-custom" type="text" placeholder="Или свой запрос: тема, технология, задача…" maxlength="200">
       <select id="pr-count">${[3, 5, 8].map(n => `<option value="${n}"${n === 5 ? ' selected' : ''}>${n} заданий</option>`).join('')}</select>
+      <select id="pr-diff" title="Сложность заданий — определяет базовый XP за каждое">
+        <option value="easy">Легко · 1–4 XP</option>
+        <option value="normal" selected>Нормально · 5–10 XP</option>
+        <option value="hard">Сложно · 11–14 XP</option>
+      </select>
       <button id="pr-gen" class="btn primary">Сгенерировать</button>
     </div>
+    <p class="hint" style="margin:8px 0 0">Итоговый XP = база за сложность × точность ответа (50/75/100%) × доля за попытку (первая 100%, вторая 50%, третья 33%…).</p>
   </div>`);
   root.appendChild(form);
 
@@ -62,6 +98,8 @@ function renderPractice() {
   form.querySelector('#pr-gen').addEventListener('click', async () => {
     const custom = form.querySelector('#pr-custom').value.trim();
     const count = +form.querySelector('#pr-count').value;
+    const diffKey = form.querySelector('#pr-diff').value;
+    const diff = DIFF_RANGES[diffKey];
     const topic = selected ? selected.title : custom;
     if (!topic) { form.querySelector('#pr-custom').focus(); return; }
     area.innerHTML = '';
@@ -71,31 +109,32 @@ function renderPractice() {
     showLoader('Генерирую задания для практики...');
     try {
       const data = await genJSON(
-        'Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"..."}]} без пояснений. Пиши на русском.',
-        `Составь ровно ${count} практических заданий по теме «${topic}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим).`,
+        `Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"...","xp":N}]} без пояснений. Пиши на русском.`,
+        `Составь ровно ${count} практических заданий по теме «${topic}» уровня сложности «${diff.name}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания назначь поле xp — целое число от ${diff.min} до ${diff.max}: чем труднее и объёмнее задание внутри уровня «${diff.name}», тем больше xp.`,
         'tasks'
       );
-      const tasks = validateTasks(data);
+      const tasks = validateTasks(data, diff);
       if (!tasks.length) throw new Error('Модель вернула пустой набор заданий. Попробуйте ещё раз.');
       // свободный запрос: ИИ определяет ближайшую тематическую ачивку, XP пойдёт в неё (или в её резерв)
       const discId = selected ? selected.discId : await pickClosestDisc(topic);
-      const session = { id: 'ps' + Date.now(), topic, discId, tasks, date: Date.now() };
+      const session = { id: 'ps' + Date.now(), topic, discId, difficulty: diffKey, tasks, date: Date.now() };
       const sessions = store_practice.sessions;
       sessions.unshift(session);
       store_practice.sessions = sessions.slice(0, 50);
-      let countedAccepted = tasks.filter(t => t.accepted).length;
+      let countedXP = session.tasks.reduce((a, t) => a + earnedXP(t), 0);
       const ctx = {
         onChange: () => {
           const ss = store_practice.sessions;
           const i = ss.findIndex(x => x.id === session.id);
           if (i >= 0) { ss[i] = session; store_practice.sessions = ss; }
-          // XP за вновь принятые ИИ ответы
-          const now = tasks.filter(t => t.accepted).length;
-          if (session.discId && now > countedAccepted) {
-            addThemeXP(session.discId, 'all', now - countedAccepted, 'practice');
-            countedAccepted = now;
+          // XP за вновь принятые ИИ ответы (сумма начисленного по каждому заданию)
+          const now = session.tasks.reduce((a, t) => a + earnedXP(t), 0);
+          if (session.discId && now > countedXP) {
+            addThemeXP(session.discId, 'all', now - countedXP, 'practice');
+            countedXP = now;
           }
-        }
+        },
+        onDelete: (t) => removePracticeTask([session], t)
       };
       hideLoader();
       renderTasks(listBox, tasks, 0, ctx);
@@ -112,18 +151,19 @@ function renderPractice() {
     area.appendChild(el(`<h3 style="margin-top:20px">${escapeHtml(last.topic)}</h3>`));
     const listBox = el('<div class="tasks-list"></div>');
     area.appendChild(listBox);
-    let countedAccepted = last.tasks.filter(t => t.accepted).length;
+    let countedXP = last.tasks.reduce((a, t) => a + earnedXP(t), 0);
     const ctx = {
       onChange: () => {
         const ss = store_practice.sessions;
         const i = ss.findIndex(x => x.id === last.id);
         if (i >= 0) { ss[i] = last; store_practice.sessions = ss; }
-        const now = last.tasks.filter(t => t.accepted).length;
-        if (last.discId && now > countedAccepted) {
-          addThemeXP(last.discId, 'all', now - countedAccepted, 'practice');
-          countedAccepted = now;
+        const now = last.tasks.reduce((a, t) => a + earnedXP(t), 0);
+        if (last.discId && now > countedXP) {
+          addThemeXP(last.discId, 'all', now - countedXP, 'practice');
+          countedXP = now;
         }
-      }
+      },
+      onDelete: (t) => removePracticeTask([last], t)
     };
     renderTasks(listBox, last.tasks, 0, ctx);
 
@@ -141,14 +181,14 @@ function renderPractice() {
         const accepted = allTasks.filter(t => t.accepted).length;
         const headRow = el(`<div class="practice-group-head">
           <h3>${escapeHtml(g.topic)}</h3>
-          <span class="disc-meta" style="margin:0">принято ИИ: ${accepted} из ${allTasks.length}</span>
+          <span class="disc-meta" style="margin:0">принято ИИ: ${accepted} из ${allTasks.length} · ${(DIFF_RANGES[g.sessions[0].difficulty] || DIFF_RANGES.normal).name}</span>
           <button class="btn small">Ещё 5 заданий</button>
         </div>`);
         hist.appendChild(headRow);
         const gList = el('<div class="tasks-list"></div>');
         hist.appendChild(gList);
-        // XP: начисляем разницу принятых ответов по всем сессиям группы
-        const counted = new Map(g.sessions.map(s => [s.id, s.tasks.filter(t => t.accepted).length]));
+        // XP: начисляем разницу начисленного опыта по всем сессиям группы
+        const counted = new Map(g.sessions.map(s => [s.id, s.tasks.reduce((a, t) => a + earnedXP(t), 0)]));
         const gCtx = {
           onChange: () => {
             const ss = store_practice.sessions;
@@ -158,14 +198,15 @@ function renderPractice() {
             }
             store_practice.sessions = ss;
             if (g.discId) {
-              const nowTotal = g.sessions.reduce((a, s) => a + s.tasks.filter(t => t.accepted).length, 0);
+              const nowTotal = g.sessions.reduce((a, s) => a + s.tasks.reduce((x, t) => x + earnedXP(t), 0), 0);
               const countedTotal = [...counted.values()].reduce((a, b) => a + b, 0);
               if (nowTotal > countedTotal) {
                 addThemeXP(g.discId, 'all', nowTotal - countedTotal, 'practice');
-                for (const s of g.sessions) counted.set(s.id, s.tasks.filter(t => t.accepted).length);
+                for (const s of g.sessions) counted.set(s.id, s.tasks.reduce((a, t) => a + earnedXP(t), 0));
               }
             }
-          }
+          },
+          onDelete: (t) => removePracticeTask(g.sessions, t)
         };
         renderTasks(gList, allTasks, 0, gCtx);
 
@@ -175,14 +216,16 @@ function renderPractice() {
           moreBtn.disabled = true;
           moreBtn.textContent = 'Генерирую...';
           try {
+            // догенерация идёт в той же сложности, что исходная сессия группы
+            const diff = DIFF_RANGES[g.sessions[0].difficulty] || DIFF_RANGES.normal;
             const asked = allTasks.map(t => String(t.question));
             const data = await genJSON(
-              'Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"..."}]} без пояснений. Пиши на русском.',
-              `Составь ровно 5 новых практических заданий по теме «${g.topic}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Не повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.`,
+              `Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"...","xp":N}]} без пояснений. Пиши на русском.`,
+              `Составь ровно 5 новых практических заданий по теме «${g.topic}» уровня сложности «${diff.name}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания назначь поле xp — целое число от ${diff.min} до ${diff.max}: чем труднее и объёмнее задание внутри уровня «${diff.name}», тем больше xp. Не повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.`,
               'tasks'
             );
             const norm = q => String(q).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-            const fresh = validateTasks(data).filter(t => !asked.some(a => norm(a) === norm(t.question)));
+            const fresh = validateTasks(data, diff).filter(t => !asked.some(a => norm(a) === norm(t.question)));
             if (!fresh.length) throw new Error('Модель вернула только дубли уже созданных заданий. Попробуйте ещё раз.');
             const target = g.sessions[0];
             target.tasks.push(...fresh);

@@ -2,6 +2,7 @@
 
 /* ---------- UI: книга (главы, итоговый тест) ---------- */
 function renderBook() {
+  if (typeof closeReaderPdf === 'function') closeReaderPdf();
   const root = document.getElementById('view-book');
   root.innerHTML = '';
   const book = getBook(current.bookId);

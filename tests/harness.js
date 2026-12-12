@@ -28,7 +28,8 @@ const EXPORTED = [
   'langEntriesForBook', 'renderConfidenceBadges', 'sendLangToAnki', 'exportLangCardsForAnki', 'langEntryToCard',
   'segmentToChapter', 'mergeAuxChapters', 'buildChaptersFromGroups', 'aiStructureBook',
   'reflowText', 'stripRunningLines', 'looksLikeCode', 'readerPrefs',
-  'collapseSpacedLetters', 'textForAI', 'findPageRange',
+  'collapseSpacedLetters', 'textForAI', 'findPageRange', 'matchChapterStartPage',
+  'parsePdf', 'extractPageImages', 'closeReaderPdf',
 ];
 
 function createApp(fetchImpl) {
@@ -85,7 +86,7 @@ function createApp(fetchImpl) {
   }
   vm.runInContext(`;module.exports = { ${EXPORTED.join(', ')} };`, context, { filename: 'test-exports.js' });
 
-  return { app: sandbox.module.exports, window, document: window.document, calls, dom, blobs };
+  return { app: sandbox.module.exports, window, document: window.document, calls, dom, blobs, sandbox };
 }
 
 // Мок успешного ответа OpenAI-совместимого API

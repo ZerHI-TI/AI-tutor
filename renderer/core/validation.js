@@ -42,8 +42,13 @@ function validateLangEntries(data) {
   })).filter(e => e.term && e.translation);
 }
 
-function validateTasks(data) {
+/* Практические задания. range — опциональный диапазон базового XP {min, max}:
+   модель сама назначает сложность задания внутри диапазона (поле xp). */
+function validateTasks(data, range) {
   const ts = Array.isArray(data && data.tasks) ? data.tasks : [];
-  return ts.map(t => ({ question: asStr(t && t.question), answer: asStr(t && t.answer) }))
-    .filter(t => t.question && t.answer);
+  return ts.map(t => {
+    let xp = Math.round(+(t && t.xp)) || (range ? range.min : 1);
+    if (range) xp = Math.min(range.max, Math.max(range.min, xp));
+    return { question: asStr(t && t.question), answer: asStr(t && t.answer), xp };
+  }).filter(t => t.question && t.answer);
 }

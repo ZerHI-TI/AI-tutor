@@ -22,6 +22,7 @@ function langComboField(anchor, value) {
 }
 
 function renderBooks() {
+  if (typeof closeReaderPdf === 'function') closeReaderPdf();
   const root = document.getElementById('view-books');
   root.innerHTML = '';
   root.appendChild(el(`<h1><span class="icon" data-icon="library"></span>Разбор книги</h1>`));
@@ -150,8 +151,10 @@ function renderStructureEditor(root) {
         chapters: pb.chapters.map(c => ({ text: c.text, sections: (c.sections || []).map(s => ({ text: s.text })) }))
       });
       if (pb.pdfData) {
-        if (pb.pdfData.byteLength > 0) await bookTextStore.set('pdf_' + book.id, pb.pdfData.slice(0));
+        // IndexedDB сам клонирует буфер при записи — повторный slice(0) лишь удваивает расход ОЗУ
+        if (pb.pdfData.byteLength > 0) await bookTextStore.set('pdf_' + book.id, pb.pdfData);
         else appLog('pdf_save_skip', 'буфер PDF пуст после разбора — просмотр оригинала будет недоступен');
+        pb.pdfData = null;
       }
     } catch (e) {
       appLog('idb_error', 'сохранение текста книги: ' + e.message);

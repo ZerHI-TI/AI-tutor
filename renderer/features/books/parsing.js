@@ -269,6 +269,7 @@ async function extractPageImages(page, maxImagesPerPage = 6) {
       try {
         if (img.bitmap) {
           ctx.drawImage(img.bitmap, 0, 0, canvas.width, canvas.height);
+          if (img.bitmap.close) img.bitmap.close();
         } else if (img.data && img.data.length === img.width * img.height * 4) {
           const tmp = document.createElement('canvas');
           tmp.width = img.width; tmp.height = img.height;
@@ -305,6 +306,22 @@ function findPageRange(text, pages) {
   return end >= start ? { pageStart: start, pageEnd: end } : {};
 }
 
+/* Поиск страницы по фрагментам текста главы: сравниваем только буквы и цифры,
+   чтобы переносы строк, дефисы и markdown-разметка не мешали совпадению. */
+function matchChapterStartPage(probes, pageTexts, fromIndex = 0) {
+  const squash = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const keys = probes.map(squash).filter(k => k.length >= 20);
+  if (!keys.length) return null;
+  const normPages = pageTexts.map(squash);
+  for (const key of keys) {
+    const probe = key.slice(0, 50);
+    for (let i = Math.max(0, fromIndex); i < normPages.length; i++) {
+      if (normPages[i].includes(probe)) return i;
+    }
+  }
+  return null;
+}
+
 /* Пул параллельных задач: fn(i) для i в [0, n), не больше `size` одновременно.
    Проверяет флаг отмены разбора книги — прерывает всё дерево задач. */
 let parseCancelled = false;
@@ -326,29 +343,38 @@ async function parsePdf(arrayBuffer, onProgress) {
   if (typeof pdfjsLib === 'undefined') throw new Error('Библиотека pdf.js не загружена.');
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const numPages = pdf.numPages;
-  const pages = new Array(numPages);
-  let done = 0;
-  // страницы обрабатываем параллельно пачками — в 4-8 раз быстрее, чем по одной
-  await pool(numPages, 6, async (p) => {
-    const page = await pdf.getPage(p + 1);
-    const tc = await page.getTextContent();
-    let text = '', lastY = null, line = '';
-    for (const it of tc.items) {
-      if (lastY !== null && Math.abs(it.transform[5] - lastY) > 2) { text += line + '\n'; line = ''; }
-      line += it.str;
-      lastY = it.transform[5];
-    }
-    text += line;
-    const imgs = await extractPageImages(page);
-    pages[p] = text + (imgs.length ? '\n' + imgs.map(d => `![рисунок](${d})`).join('\n') : '');
-    done++;
-    if (onProgress && done % 5 === 0) onProgress(done, numPages);
-  });
-  if (onProgress) onProgress(numPages, numPages);
-  const cleaned = stripRunningLines(pages);
-  const segments = await pdfOutlineSegments(pdf, cleaned);
-  return { pages: cleaned, segments };
+  try {
+    const numPages = pdf.numPages;
+    const pages = new Array(numPages);
+    let done = 0;
+    // страницы обрабатываем параллельно пачками — в 4-8 раз быстрее, чем по одной
+    await pool(numPages, 6, async (p) => {
+      const page = await pdf.getPage(p + 1);
+      try {
+        const tc = await page.getTextContent();
+        let text = '', lastY = null, line = '';
+        for (const it of tc.items) {
+          if (lastY !== null && Math.abs(it.transform[5] - lastY) > 2) { text += line + '\n'; line = ''; }
+          line += it.str;
+          lastY = it.transform[5];
+        }
+        text += line;
+        const imgs = await extractPageImages(page);
+        pages[p] = text + (imgs.length ? '\n' + imgs.map(d => `![рисунок](${d})`).join('\n') : '');
+        done++;
+        if (onProgress && done % 5 === 0) onProgress(done, numPages);
+      } finally {
+        page.cleanup();
+      }
+    });
+    if (onProgress) onProgress(numPages, numPages);
+    const cleaned = stripRunningLines(pages);
+    const segments = await pdfOutlineSegments(pdf, cleaned);
+    return { pages: cleaned, segments };
+  } finally {
+    // уничтожаем worker pdf.js: иначе он навсегда удерживает весь PDF и кэш декодированных страниц
+    await pdf.destroy().catch(() => {});
+  }
 }
 
 /* Сегменты книги из вложенного оглавления PDF.
@@ -392,12 +418,14 @@ async function pdfOutlineSegments(pdf, pages) {
     const kidSegs = s.kids.length ? await build(s.kids, s.endPage) : [];
     if (s.text.length > 300000 && kidSegs.length >= 2) {
       // это «часть» книги, а не глава — разворачиваем в детей
-      for (const k of kidSegs) segments.push({ title: k.title, text: k.text, children: [] });
+      for (const k of kidSegs) segments.push({ title: k.title, text: k.text, pageStart: k.pageStart, pageEnd: k.pageEnd, children: [] });
       continue;
     }
     segments.push({
       title: s.title,
       text: s.text,
+      pageStart: s.pageStart,
+      pageEnd: s.pageEnd,
       children: kidSegs.length >= 2 ? kidSegs.map(k => ({ title: k.title, text: k.text })) : []
     });
   }
@@ -495,9 +523,9 @@ async function parseBookFile(file, onProgress) {
     title = r.title || baseName;
     segments = r.chapters.map(c => ({ title: c.title, text: c.text, children: c.sections }));
   } else if (ext === 'pdf') {
-    // копия до parsePdf: pdf.js отсоединяет (detach) переданный ArrayBuffer
-    pdfData = buf.slice(0);
-    const r = await parsePdf(buf, onProgress);
+    // pdf.js отсоединяет (detach) переданный буфер — отдаём копию, оригинал сохраняем в pdfData
+    pdfData = buf;
+    const r = await parsePdf(buf.slice(0), onProgress);
     pdfPages = r.pages;
     segments = r.segments || detectStructure(r.pages.join('\n\n')).map(c => ({ title: c.title, text: c.text, children: c.sections }));
     // эвристическая разбивка без оглавления — ищем диапазоны страниц по тексту
@@ -511,6 +539,8 @@ async function parseBookFile(file, onProgress) {
   segments = segments.map(s => ({
     title: s.title,
     text: reflowText(s.text, s.title),
+    pageStart: s.pageStart,
+    pageEnd: s.pageEnd,
     children: (s.children || []).map(c => ({ title: c.title, text: reflowText(c.text, c.title) }))
   }));
   if (!segments.some(s => s.text.length > 100)) throw new Error('Не удалось извлечь текст из файла.');

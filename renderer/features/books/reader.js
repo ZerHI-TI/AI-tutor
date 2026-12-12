@@ -11,50 +11,100 @@ const readerPrefs = {
 /* Просмотр оригинальных страниц PDF через pdf.js:
    страница рендерится на canvas, поверх — прозрачный выделяемый текстовый слой,
    чтобы работало «выделил → Объяснить». */
-async function renderPdfPages(container, book, ch) {
+const pdfSearchCache = new Map();
+let activeReaderPdf = null;
+
+function closeReaderPdf() {
+  if (!activeReaderPdf) return;
+  const doc = activeReaderPdf;
+  activeReaderPdf = null;
+  doc.destroy().catch(() => {});
+}
+
+async function resolveChapterPageRange(pdf, book, ch, chText) {
+  if (ch.pageStart != null) return;
+  let pages = pdfSearchCache.get(book.id);
+  if (!pages) {
+    pages = new Array(pdf.numPages);
+    for (let i = 0; i < pdf.numPages; i += 12) {
+      await Promise.all(Array.from({ length: Math.min(12, pdf.numPages - i) }, async (_, k) => {
+        const tc = await (await pdf.getPage(i + k + 1)).getTextContent();
+        pages[i + k] = tc.items.map(it => it.str).join(' ');
+      }));
+    }
+    pdfSearchCache.set(book.id, pages);
+  }
+  const clean = textForAI(chText).replace(/[#*_`>]/g, ' ').replace(/\s+/g, ' ').trim();
+  const start = matchChapterStartPage([clean.slice(0, 90), clean.slice(120, 210), clean.slice(350, 440)], pages);
+  if (start == null) return;
+  const tailIdx = matchChapterStartPage([clean.slice(-90)], pages, start);
+  const next = book.chapters[book.chapters.indexOf(ch) + 1];
+  ch.pageStart = start;
+  ch.pageEnd = tailIdx >= start ? tailIdx
+    : next && next.pageStart != null && next.pageStart > start ? next.pageStart - 1
+    : pdf.numPages - 1;
+  saveBook(book);
+}
+
+async function renderPdfPages(container, book, ch, chText) {
   const buf = await bookTextStore.get('pdf_' + book.id);
   if (!buf) throw new Error('Файл PDF не найден в хранилище. Удалите книгу и загрузите её заново.');
   const data = buf.slice ? buf.slice(0) : buf; // pdf.js отсоединяет переданный буфер — передаём копию
   if (typeof pdfjsLib === 'undefined') throw new Error('Библиотека pdf.js не загружена.');
   pdfjsLib.GlobalWorkerOptions.workerSrc = '../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js';
+  closeReaderPdf();
   const pdf = await pdfjsLib.getDocument({ data }).promise;
-  let from = ch.pageStart != null ? ch.pageStart : 0;
-  let to = ch.pageEnd != null ? ch.pageEnd : pdf.numPages - 1;
-  from = Math.max(0, Math.min(from, pdf.numPages - 1));
-  to = Math.max(from, Math.min(to, pdf.numPages - 1));
-  if (to - from > 60) to = from + 60; // не рендерим полкниги сразу
-  container.innerHTML = '';
-  for (let p = from; p <= to; p++) {
-    const page = await pdf.getPage(p + 1);
-    const scale = 1.5;
-    const viewport = page.getViewport({ scale });
-    const wrap = el('<div class="pdf-page"></div>');
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    canvas.className = 'pdf-canvas';
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    wrap.appendChild(canvas);
-    // текстовый слой: реальный, но прозрачный текст — выделение работает
-    const tc = await page.getTextContent();
-    const layer = el('<div class="pdf-text-layer"></div>');
-    layer.style.width = viewport.width + 'px';
-    layer.style.height = viewport.height + 'px';
-    for (const it of tc.items) {
-      const tx = it.transform;
-      const [vx, vy] = viewport.convertToViewportPoint(tx[4], tx[5]);
-      const fontSize = Math.hypot(tx[2], tx[3]) || 10;
-      const span = document.createElement('span');
-      span.textContent = it.str;
-      span.style.left = vx + 'px';
-      span.style.top = vy + 'px';
-      span.style.fontSize = (fontSize * scale * 1.05) + 'px';
-      if (Math.abs(tx[1]) > 0.001) span.style.transform = `rotate(${Math.atan2(tx[1], tx[0])}rad)`;
-      layer.appendChild(span);
+  activeReaderPdf = pdf;
+  try {
+    if (ch.pageStart == null && chText) {
+      try { await resolveChapterPageRange(pdf, book, ch, chText); } catch (e) { appLog('pdf_locate_fail', e.message); }
     }
-    wrap.appendChild(layer);
-    wrap.appendChild(el(`<div class="pdf-pagenum">стр. ${p + 1} / ${pdf.numPages}</div>`));
-    container.appendChild(wrap);
+    let from = ch.pageStart != null ? ch.pageStart : 0;
+    let to = ch.pageEnd != null ? ch.pageEnd : pdf.numPages - 1;
+    from = Math.max(0, Math.min(from, pdf.numPages - 1));
+    to = Math.max(from, Math.min(to, pdf.numPages - 1));
+    if (to - from > 60) to = from + 60; // не рендерим полкниги сразу
+    container.innerHTML = '';
+    for (let p = from; p <= to; p++) {
+      if (!container.isConnected) break;
+      const page = await pdf.getPage(p + 1);
+      try {
+        const scale = 1.5;
+        const viewport = page.getViewport({ scale });
+        const wrap = el('<div class="pdf-page"></div>');
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.className = 'pdf-canvas';
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        wrap.appendChild(canvas);
+        // текстовый слой: реальный, но прозрачный текст — выделение работает
+        const tc = await page.getTextContent();
+        const layer = el('<div class="pdf-text-layer"></div>');
+        layer.style.width = viewport.width + 'px';
+        layer.style.height = viewport.height + 'px';
+        for (const it of tc.items) {
+          const tx = it.transform;
+          const [vx, vy] = viewport.convertToViewportPoint(tx[4], tx[5]);
+          const fontSize = Math.hypot(tx[2], tx[3]) || 10;
+          const span = document.createElement('span');
+          span.textContent = it.str;
+          span.style.left = vx + 'px';
+          span.style.top = vy + 'px';
+          span.style.fontSize = (fontSize * scale * 1.05) + 'px';
+          if (Math.abs(tx[1]) > 0.001) span.style.transform = `rotate(${Math.atan2(tx[1], tx[0])}rad)`;
+          layer.appendChild(span);
+        }
+        wrap.appendChild(layer);
+        wrap.appendChild(el(`<div class="pdf-pagenum">стр. ${p + 1} / ${pdf.numPages}</div>`));
+        container.appendChild(wrap);
+      } finally {
+        page.cleanup();
+      }
+    }
+  } catch (e) {
+    if (activeReaderPdf === pdf) closeReaderPdf();
+    throw e;
   }
 }
 
@@ -291,7 +341,8 @@ async function renderChapter(root, book) {
         ws.classList.remove('hidden');
         if (!ws.dataset.built) {
           ws.dataset.built = '1';
-          renderQuizHolder(ws, book, s, `раздел «${s.title}» главы «${ch.title}»`, async () => {
+          s.quiz = s.quiz || { questions: null, best: null, attempts: 0 };
+          renderQuizHolder(ws, book, s.quiz, `раздел «${s.title}» главы «${ch.title}»`, async () => {
             const fresh = await bookTextStore.get('book_' + book.id);
             return fresh && fresh.chapters[idx] && fresh.chapters[idx].sections[si] ? fresh.chapters[idx].sections[si].text : chText;
           }, () => {
@@ -323,17 +374,22 @@ async function renderChapter(root, book) {
     let pdfLoaded = false;
     const showText = () => {
       bText.classList.add('primary'); bPdf.classList.remove('primary');
+      readArea.classList.remove('hidden');
       if (prose) prose.classList.remove('hidden');
       pdfArea.classList.add('hidden');
+      closeReaderPdf();
+      pdfArea.innerHTML = '';
+      pdfLoaded = false;
     };
     const showPdf = async () => {
       bPdf.classList.add('primary'); bText.classList.remove('primary');
+      readArea.classList.add('hidden');
       if (prose) prose.classList.add('hidden');
       pdfArea.classList.remove('hidden');
       if (pdfLoaded) return;
       pdfArea.appendChild(el('<p class="hint">Загружаю страницы...</p>'));
       try {
-        await renderPdfPages(pdfArea, book, ch);
+        await renderPdfPages(pdfArea, book, ch, chText);
         pdfLoaded = true;
       } catch (e) {
         pdfArea.innerHTML = '';
