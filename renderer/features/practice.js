@@ -64,14 +64,15 @@ function renderPractice() {
     <div class="controls">
       <input id="pr-custom" type="text" placeholder="Или свой запрос: тема, технология, задача…" maxlength="200">
       <select id="pr-count">${[3, 5, 8].map(n => `<option value="${n}"${n === 5 ? ' selected' : ''}>${n} заданий</option>`).join('')}</select>
-      <select id="pr-diff" title="Сложность заданий — определяет базовый XP за каждое">
+      <select id="pr-diff" title="Сложность заданий — определяет базовый XP за каждое. «Адаптивно» подбирает уровень по вашему мастерству и ошибкам">
+        <option value="auto" selected>Адаптивно (по уровню)</option>
         <option value="easy">Легко · 1–4 XP</option>
-        <option value="normal" selected>Нормально · 5–10 XP</option>
+        <option value="normal">Нормально · 5–10 XP</option>
         <option value="hard">Сложно · 11–14 XP</option>
       </select>
       <button id="pr-gen" class="btn primary">Сгенерировать</button>
     </div>
-    <p class="hint" style="margin:8px 0 0">Итоговый XP = база за сложность × точность ответа (50/75/100%) × доля за попытку (первая 100%, вторая 50%, третья 33%…).</p>
+    <p class="hint" style="margin:8px 0 0">Итоговый XP = база за сложность × точность ответа (50/75/100%) × доля за попытку (первая 100%, вторая 50%, третья 33%…). В режиме «Адаптивно» ИИ учитывает ваши ошибки и мастерство по теме.</p>
   </div>`);
   root.appendChild(form);
 
@@ -81,7 +82,9 @@ function renderPractice() {
     chipsBox.appendChild(el('<span class="hint" style="margin:0">Тематические ачивки появятся после создания плана обучения. Можно ввести свой запрос.</span>'));
   }
   for (const t of topics) {
-    const chip = el(`<button class="topic-chip${t.locked ? ' locked' : ''}" title="${t.locked ? 'Центральная ачивка ещё закрыта — XP будет копиться в резерве до экзамена' : 'Тема ачивки'}"><span class="icon" data-icon="${t.locked ? 'lock' : 'layers'}"></span>${escapeHtml(t.discName)} · ${escapeHtml(t.title)}</button>`);
+    const tm = getTopicMastery(t.title, t.discId);
+    const masteryBadge = tm && tm.totalChecks ? ` · <span style="color:${masteryColor(tm.score)}">${tm.score}%</span>` : '';
+    const chip = el(`<button class="topic-chip${t.locked ? ' locked' : ''}" title="${t.locked ? 'Центральная ачивка ещё закрыта — XP будет копиться в резерве до экзамена' : 'Тема ачивки'}"><span class="icon" data-icon="${t.locked ? 'lock' : 'layers'}"></span>${escapeHtml(t.discName)} · ${escapeHtml(t.title)}${masteryBadge}</button>`);
     chip.addEventListener('click', () => {
       chipsBox.querySelectorAll('.topic-chip').forEach(c => c.classList.remove('active'));
       if (selected && selected.title === t.title && selected.discId === t.discId) { selected = null; return; }
@@ -98,31 +101,38 @@ function renderPractice() {
   form.querySelector('#pr-gen').addEventListener('click', async () => {
     const custom = form.querySelector('#pr-custom').value.trim();
     const count = +form.querySelector('#pr-count').value;
-    const diffKey = form.querySelector('#pr-diff').value;
-    const diff = DIFF_RANGES[diffKey];
+    const requestedDiff = form.querySelector('#pr-diff').value;
     const topic = selected ? selected.title : custom;
     if (!topic) { form.querySelector('#pr-custom').focus(); return; }
+    const discId = selected ? selected.discId : getTopicMastery(topic)?.discId || null;
+    const diffKey = requestedDiff === 'auto' ? getAdaptiveDifficulty(topic, discId) : requestedDiff;
+    const diff = DIFF_RANGES[diffKey] || DIFF_RANGES.normal;
     area.innerHTML = '';
     const listBox = el('<div class="tasks-list"></div>');
     area.appendChild(el(`<h3>${escapeHtml(topic)}</h3>`));
+    if (requestedDiff === 'auto') {
+      area.appendChild(el(`<p class="hint">Режим «Адаптивно»: выбран уровень «${diff.name}» на основе вашего мастерства по теме и журнала ошибок.</p>`));
+    }
     area.appendChild(listBox);
     showLoader('Генерирую задания для практики...');
     try {
       const data = await genJSON(
         `Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"...","xp":N}]} без пояснений. Пиши на русском.`,
-        `Составь ровно ${count} практических заданий по теме «${topic}» уровня сложности «${diff.name}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания назначь поле xp — целое число от ${diff.min} до ${diff.max}: чем труднее и объёмнее задание внутри уровня «${diff.name}», тем больше xp.`,
+        `Составь ровно ${count} практических заданий по теме «${topic}» уровня сложности «${diff.name}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания назначь поле xp — целое число от ${diff.min} до ${diff.max}: чем труднее и объёмнее задание внутри уровня «${diff.name}», тем больше xp.` +
+        buildAdaptivePrompt(topic, discId, { diffMin: diff.min, diffMax: diff.max }),
         'tasks'
       );
       const tasks = validateTasks(data, diff);
       if (!tasks.length) throw new Error('Модель вернула пустой набор заданий. Попробуйте ещё раз.');
       // свободный запрос: ИИ определяет ближайшую тематическую ачивку, XP пойдёт в неё (или в её резерв)
-      const discId = selected ? selected.discId : await pickClosestDisc(topic);
-      const session = { id: 'ps' + Date.now(), topic, discId, difficulty: diffKey, tasks, date: Date.now() };
+      const sessionDiscId = selected ? selected.discId : await pickClosestDisc(topic);
+      const session = { id: 'ps' + Date.now(), topic, discId: sessionDiscId, difficulty: diffKey, adaptive: requestedDiff === 'auto', tasks, date: Date.now() };
       const sessions = store_practice.sessions;
       sessions.unshift(session);
       store_practice.sessions = sessions.slice(0, 50);
       let countedXP = session.tasks.reduce((a, t) => a + earnedXP(t), 0);
       const ctx = {
+        topic: session.topic, discId: session.discId, source: 'practice',
         onChange: () => {
           const ss = store_practice.sessions;
           const i = ss.findIndex(x => x.id === session.id);
@@ -133,6 +143,7 @@ function renderPractice() {
             addThemeXP(session.discId, 'all', now - countedXP, 'practice');
             countedXP = now;
           }
+          updateMistakesBadge();
         },
         onDelete: (t) => removePracticeTask([session], t)
       };
@@ -153,6 +164,7 @@ function renderPractice() {
     area.appendChild(listBox);
     let countedXP = last.tasks.reduce((a, t) => a + earnedXP(t), 0);
     const ctx = {
+      topic: last.topic, discId: last.discId, source: 'practice',
       onChange: () => {
         const ss = store_practice.sessions;
         const i = ss.findIndex(x => x.id === last.id);
@@ -162,6 +174,7 @@ function renderPractice() {
           addThemeXP(last.discId, 'all', now - countedXP, 'practice');
           countedXP = now;
         }
+        updateMistakesBadge();
       },
       onDelete: (t) => removePracticeTask([last], t)
     };
@@ -190,6 +203,7 @@ function renderPractice() {
         // XP: начисляем разницу начисленного опыта по всем сессиям группы
         const counted = new Map(g.sessions.map(s => [s.id, s.tasks.reduce((a, t) => a + earnedXP(t), 0)]));
         const gCtx = {
+          topic: g.topic, discId: g.discId, source: 'practice',
           onChange: () => {
             const ss = store_practice.sessions;
             for (const s of g.sessions) {
@@ -205,6 +219,7 @@ function renderPractice() {
                 for (const s of g.sessions) counted.set(s.id, s.tasks.reduce((a, t) => a + earnedXP(t), 0));
               }
             }
+            updateMistakesBadge();
           },
           onDelete: (t) => removePracticeTask(g.sessions, t)
         };
@@ -221,7 +236,9 @@ function renderPractice() {
             const asked = allTasks.map(t => String(t.question));
             const data = await genJSON(
               `Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"...","xp":N}]} без пояснений. Пиши на русском.`,
-              `Составь ровно 5 новых практических заданий по теме «${g.topic}» уровня сложности «${diff.name}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания назначь поле xp — целое число от ${diff.min} до ${diff.max}: чем труднее и объёмнее задание внутри уровня «${diff.name}», тем больше xp. Не повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.`,
+              `Составь ровно 5 новых практических заданий по теме «${g.topic}» уровня сложности «${diff.name}». Каждое задание — строго ОДИН вопрос или ОДНА задача. К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания назначь поле xp — целое число от ${diff.min} до ${diff.max}: чем труднее и объёмнее задание внутри уровня «${diff.name}», тем больше xp.` +
+              buildAdaptivePrompt(g.topic, g.discId, { diffMin: diff.min, diffMax: diff.max }) +
+              ` Не повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.`,
               'tasks'
             );
             const norm = q => String(q).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

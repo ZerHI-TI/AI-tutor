@@ -196,7 +196,9 @@ document.getElementById('logs-download').addEventListener('click', () => {
 renderLogs();
 
 /* ---------- Обновление приложения (страница настроек) ---------- */
-const UPDATE_REPO_URL = 'https://raw.githubusercontent.com/ZerHI-TI/AI-tutor/main/package.json';
+// Версия последнего релиза берётся из latest.yml на GitHub Releases —
+// это тот же файл, по которому приложение скачивает обновление.
+const UPDATE_LATEST_YML_URL = 'https://github.com/ZerHI-TI/AI-tutor/releases/latest/download/latest.yml';
 
 function parseVersion(v) {
   return (String(v || '').match(/\d+/g) || [0]).slice(0, 3).map(Number);
@@ -233,13 +235,18 @@ function compareVersions(a, b) {
   }
 
   const fetchRemoteVersion = async () => {
-    const res = await fetch(UPDATE_REPO_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    const res = await fetch(UPDATE_LATEST_YML_URL + '?t=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    return (await res.json()).version;
+    const m = /^version:\s*([\w.+-]+)\s*$/m.exec(await res.text());
+    if (!m) throw new Error('неожиданный формат latest.yml');
+    return m[1];
   };
 
   const runUpdate = async (onStatus) => {
     onStatus('Скачиваю обновление... Приложение перезапустится автоматически.');
+    if (window.tutor.onUpdateStatus) {
+      window.tutor.onUpdateStatus((text) => onStatus(text));
+    }
     try {
       const r = await window.tutor.updateApp();
       if (!r.ok) { onStatus('Ошибка обновления: ' + (r.error || ''), 'err'); return false; }
@@ -314,3 +321,84 @@ function compareVersions(a, b) {
     } catch { /* офлайн или репозиторий недоступен — молчим */ }
   })();
 })();
+
+
+/* ---------- Настройки уведомлений ---------- */
+function renderNotificationControls() {
+  const box = document.getElementById('notifications-form');
+  if (!box) return;
+  const cfg = notifications.config;
+  box.innerHTML = '';
+
+  const row = (html) => el(`<div class="row" style="align-items:center;margin-bottom:10px">${html}</div>`);
+  const toggle = (id, checked) => `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;flex:1 1 auto">
+    <input type="checkbox" id="${id}" ${checked ? 'checked' : ''}>
+    <span>${id === 'notify-enabled' ? 'Включить уведомления' : ''}</span>
+  </label>`;
+
+  const master = row(toggle('notify-enabled', cfg.enabled));
+  box.appendChild(master);
+
+  for (const [key, meta] of Object.entries(NOTIF_TRIGGERS)) {
+    const t = cfg.triggers[key] || { enabled: false, time: meta.defaultTime };
+    const r = row(`
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;flex:1 1 180px">
+        <input type="checkbox" id="notify-trigger-${key}" ${t.enabled ? 'checked' : ''}>
+        ${meta.label}
+      </label>
+      <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:13px">
+        время <input type="time" id="notify-time-${key}" value="${t.time}" style="padding:4px 8px">
+      </label>
+    `);
+    box.appendChild(r);
+  }
+
+  const quiet = row(`
+    <label style="margin:0;font-size:13px">Тихие часы с <input type="time" id="notify-quiet-from" value="${cfg.quietFrom}" style="padding:4px 8px"></label>
+    <label style="margin:0;font-size:13px">до <input type="time" id="notify-quiet-to" value="${cfg.quietTo}" style="padding:4px 8px"></label>
+  `);
+  box.appendChild(quiet);
+
+  const weekend = row(`
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+      <input type="checkbox" id="notify-quiet-weekend" ${cfg.quietWeekend ? 'checked' : ''}>
+      Без уведомлений на выходных
+    </label>
+  `);
+  box.appendChild(weekend);
+
+  const testBtn = el('<button class="btn small" id="notify-test">Проверить уведомление</button>');
+  box.appendChild(testBtn);
+
+  master.querySelector('input').addEventListener('change', e => {
+    notifications.setEnabled(e.target.checked);
+  });
+
+  for (const key of Object.keys(NOTIF_TRIGGERS)) {
+    const tcb = document.getElementById(`notify-trigger-${key}`);
+    const time = document.getElementById(`notify-time-${key}`);
+    tcb.addEventListener('change', () => notifications.setTrigger(key, tcb.checked, time.value));
+    time.addEventListener('change', () => notifications.setTrigger(key, tcb.checked, time.value));
+  }
+
+  const qFrom = document.getElementById('notify-quiet-from');
+  const qTo = document.getElementById('notify-quiet-to');
+  const qWeekend = document.getElementById('notify-quiet-weekend');
+  [qFrom, qTo, qWeekend].forEach(el => el.addEventListener('change', () => {
+    notifications.setQuiet(qFrom.value, qTo.value, qWeekend.checked);
+  }));
+
+  testBtn.addEventListener('click', () => {
+    if (window.notify && window.notify.show) {
+      window.notify.show({ title: 'Тест', body: 'Уведомления работают!', tag: 'test', silent: false }).catch(() => {});
+    } else {
+      showToast('Уведомления доступны только в Electron-приложении');
+    }
+  });
+}
+
+function showToast(text) {
+  showAchToast('AI-тьютор', text, 'award');
+}
+
+renderNotificationControls();

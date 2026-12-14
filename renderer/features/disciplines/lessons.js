@@ -191,11 +191,19 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
     // XP за принятые ИИ ответы начисляется теме этапа; ИИ сам назначает базовый XP (1-14) по сложности задания
     const xpMatch = (() => { const i = (d.plan && d.plan.items || []).findIndex(x => x === item || x.id === item.id); return i >= 0 ? i : 'all'; })();
     let countedXP = item.tasksData.reduce((a, t) => a + earnedXP(t), 0);
-    const tasksCtx = { onChange: () => {
-      saveDiscipline(d); updateProgress();
-      const now = item.tasksData.reduce((a, t) => a + earnedXP(t), 0);
-      if (now > countedXP) { addThemeXP(d.id, xpMatch, now - countedXP, 'practice'); countedXP = now; }
-    } };
+    const tasksCtx = {
+      topic: item.title, discId: d.id, discName: d.name, source: 'stage_task',
+      onChange: () => {
+        saveDiscipline(d); updateProgress();
+        const now = item.tasksData.reduce((a, t) => a + earnedXP(t), 0);
+        if (now > countedXP) { addThemeXP(d.id, xpMatch, now - countedXP, 'practice'); countedXP = now; }
+        updateMistakesBadge();
+      }
+    };
+    const priorMastery = getTopicMastery(item.title, d.id);
+    if (priorMastery && priorMastery.totalChecks) {
+      ws.appendChild(el(`<p class="hint adaptive-hint">Мастерство по теме: <strong style="color:${masteryColor(priorMastery.score)}">${priorMastery.score}/100</strong> (${masteryLevelLabel(priorMastery.score)}). Сложность новых порций и акценты подстраиваются под ваши ошибки.</p>`));
+    }
     const updateProgress = () => {
       if (item.tasksData.length >= total) {
         progress.textContent = `Готово: ${item.tasksData.length} заданий, принято ИИ: ${acceptedCount()} из ${item.tasksData.length}.`;
@@ -250,6 +258,7 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
             'Ты — генератор учебных заданий. Отвечай ТОЛЬКО валидным JSON вида {"tasks":[{"question":"...","answer":"...","xp":N}]} без пояснений и лишнего текста. Пиши на русском.',
             `Составь ровно ${n} практических заданий по теме «${item.title}» (дисциплина: ${d.name}; контекст этапа: ${item.description}). Каждое задание — строго ОДИН вопрос или ОДНА задача, без составных вопросов из нескольких частей («а также», «и кроме того»). К каждому — краткое решение в поле answer (2-4 предложения, код только если необходим). Для каждого задания сам определи сложность и назначь поле xp — целое число от 1 до 14: простые задания 1-4, средние 5-10, трудные 11-14.` +
             lessonMaterialPrompt(item) + regenerationPrompt(regenNote) +
+            buildAdaptivePrompt(item.title, d.id, { diffMin: 1, diffMax: 14 }) +
             (asked.length ? `\n\nНе повторяй уже созданные задания: ${asked.map(q => '«' + q.slice(0, 80) + '»').join('; ')}.` : ''),
             'tasks'
           );
@@ -424,8 +433,9 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
           addJournal(d, `Проверка по теме «<strong>${escapeHtml(item.title)}</strong>» не пройдена: ${correct}/${total}, нужно ${s.passRatio}% (попытка №${item.attempts})`, 'fail');
         }
         saveDiscipline(d);
+        updateMistakesBadge();
         refreshStageLater(d);
-      });
+      }, { topic: item.title, discId: d.id, discName: d.name, source: 'quiz' });
       const regenBtn = el('<button class="btn small" style="margin-top:10px">Новые вопросы</button>');
       regenBtn.addEventListener('click', () => {
         showConfirmModal('Новые вопросы?', 'Текущий тест будет заменён новой генерацией.', () => {
@@ -445,7 +455,7 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
     try {
       const data = await genJSON(
         'Ты — строгий экзаменатор. Отвечай ТОЛЬКО валидным JSON: {"questions":[{"q":"вопрос","options":["а","б","в","г"],"correct":0,"explanation":"..."}]}. correct — индекс правильного варианта. Пиши на русском.',
-        `Составь проверочный тест из ${s.testQuestions} вопросов по теме «${item.title}» (дисциплина: ${d.name}, цель: ${d.plan.goal}). Контекст этапа: ${item.description}. Вопросы должны проверять реальное понимание, а не угадывание.`,
+        `Составь проверочный тест из ${s.testQuestions} вопросов по теме «${item.title}» (дисциплина: ${d.name}, цель: ${d.plan.goal}). Контекст этапа: ${item.description}. Вопросы должны проверять реальное понимание, а не угадывание.` + buildAdaptivePrompt(item.title, d.id),
         'quiz'
       );
       const questions = validateQuestions(data);

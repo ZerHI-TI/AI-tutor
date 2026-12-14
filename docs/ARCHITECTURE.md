@@ -14,6 +14,7 @@ renderer/
   core/                  общая инфраструктура
     icons.js             SVG-иконки
     storage.js           настройки, дисциплины, активность
+    mastery.js           модель мастерства по темам, журнал ошибок и SRS-интервалы
     achievements.js      состояние и логика достижений, профиль, изображения наград
     logging.js           локальный журнал ошибок
     ai.js                вызовы ИИ, потоковые ответы, разбор JSON
@@ -67,11 +68,18 @@ scripts/
 - **`store`** — дисциплины и активность (localStorage, JSON).
 - **`store_books` / `bookTextStore`** — книги и их тексты (IndexedDB; в тестах — фолбэк в память).
 - **`store_practice` / `store_projects`** — сессии практики и проекты.
+- **`store_mastery` / `store_mistakes`** — мастерство по темам (`topic_mastery`) и журнал ошибок (`mistake_journal`, до 500 записей).
 - **`getAch()`** — достижения: тематические ачивки, разблокированные, счётчики, лента событий. Все геттеры сливают с дефолтным состоянием — устойчиво к старым бэкапам.
 - **`safeSet`** — оборачивает запись в localStorage с сообщением о переполнении.
 
+### Мастерство и адаптивность (`core/mastery.js`)
+- `updateTopicMastery` вызывается из `renderTasks` (при наличии `ctx.topic`) и `renderQuiz` (при наличии `opts.topic`): сохраняет последние 20 оценок (`score`, `attempts`, `timeSec`, `difficulty`) и считает скользящее среднее: 60% точность + 25% доля решений с первой попытки + 15% скорость относительно норматива сложности.
+- `recordMistake` сохраняет неверный ответ с контекстом (вопрос, варианты/эталон, ответ ученика, разбор ИИ). Дубликат вопроса по теме обновляет существующую запись и сбрасывает SRS-ступень.
+- SRS (`reviewMistake`): интервалы 10 мин → 1 д → 3 д → 7 д → 14 д → 30 д; ошибка возвращает на ступень 0. Три верных повторения подряд (`SRS_MASTERED_STAGE = 3`) ставят `resolvedAt`.
+- `buildAdaptivePrompt(topic, discId)` подмешивает мастерство и топ-4 активные ошибки в промпты генерации заданий этапов, практики, догенерации, проверочных тестов и итогового экзамена. В практике режим «Адаптивно» (`getAdaptiveDifficulty`) сам выбирает диапазон сложности: <40 — лёгкий, 40–74 — нормальный, ≥75 — сложный.
+
 ### Навигация
-`navigate(type, discId, tab, bookId, chapterId, projectId)` — единая точка переключения «вьюх» (`#view-dashboard`, `#view-discipline`, `#view-profile`, `#view-practice`, `#view-projects`, `#view-project`, `#view-books`, `#view-book`, `#view-settings`). Сайдбар перерисовывается `renderSidebar()`.
+`navigate(type, discId, tab, bookId, chapterId, projectId)` — единая точка переключения «вьюх» (`#view-dashboard`, `#view-discipline`, `#view-profile`, `#view-practice`, `#view-mistakes`, `#view-projects`, `#view-project`, `#view-books`, `#view-book`, `#view-settings`). Сайдбар перерисовывается `renderSidebar()`, счётчик доступных SRS-повторений обновляется через `updateMistakesBadge()`.
 
 ### Работа с ИИ
 - **`callAI(messages, opts)`** — потоковый запрос к OpenAI-совместимому `/chat/completions` (SSE; откат на обычный запрос, если провайдер не умеет stream). Таймаут 5 минут, кнопка «Отмена» рвёт через `AbortController`.

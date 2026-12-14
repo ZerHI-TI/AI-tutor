@@ -281,13 +281,14 @@ input:focus, select:focus { border-color: var(--accent); }
 .task-card .task-num { color: var(--accent); font-weight: 700; font-size: 13px; margin-bottom: 6px; }
 .task-card .task-q { line-height: 1.6; }
 .task-card .task-status.ok { color: var(--good); font-weight: 400; }
-.task-card .task-input {
-  width: 100%; margin-top: 12px; box-sizing: border-box; resize: vertical;
+.task-input {
+  width: 100%; box-sizing: border-box; resize: vertical;
   background: var(--bg2, var(--bg3)); color: inherit; border: 1px solid var(--border);
   border-radius: var(--radius); padding: 10px 12px; font: inherit; line-height: 1.5;
 }
-.task-card .task-input:focus { outline: none; border-color: var(--accent); }
-.task-card .task-answer-row { margin-top: 8px; }
+.task-input:focus { outline: none; border-color: var(--accent); }
+.task-card .task-input { margin-top: 12px; }
+.task-card .task-answer-row { margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .task-card .task-feedback { margin-top: 10px; line-height: 1.6; font-size: 14px; }
 .task-card .task-feedback .ok-note { color: var(--good); }
 .task-card .task-feedback .task-fb-bad { color: var(--bad, #e06c75); white-space: pre-wrap; }
@@ -878,3 +879,57 @@ textarea.disc-textarea:focus { border-color: var(--accent); }
 .ach-gen .icon { width: 14px; height: 14px; margin: 0; }
 .ach-card:hover .ach-gen, .theme-card:hover .ach-gen { opacity: 1; }
 .ach-gen:hover { color: var(--accent); }
+
+/* ===== Настройки уведомлений ===== */
+#notifications-form { display: flex; flex-direction: column; gap: 10px; }
+#notifications-form .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+#notifications-form input[type="time"] {
+  background: var(--bg3); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 4px 8px; font-size: 13px;
+}
+#notifications-form label { font-size: 13px; color: var(--text); }
+
+
+/* ===== Мастерство и работа над ошибками ===== */
+.nav-badge {
+  margin-left: auto; background: var(--warn); color: #111;
+  font-size: 11px; font-weight: 700; border-radius: 10px;
+  padding: 1px 7px; min-width: 20px; text-align: center;
+}
+.mastery-list { display: flex; flex-direction: column; gap: 10px; }
+.mastery-row {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 16px; cursor: pointer;
+  display: grid; grid-template-columns: 1fr 160px; gap: 16px; align-items: center;
+}
+.mastery-row:hover, .mastery-row.active { border-color: var(--accent); }
+.mastery-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mastery-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mastery-bar { height: 10px; }
+.mistake-card {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 16px 18px; margin-bottom: 12px;
+}
+.mistake-card.compact { padding: 13px 16px; }
+.mistake-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.mistake-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mistake-tag {
+  background: rgba(108,140,255,.14); color: var(--accent);
+  font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px;
+}
+.mistake-prev { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.mistake-answer-area { margin-top: 12px; }
+.mistake-actions { display: flex; align-items: center; gap: 8px; }
+.mistake-fb { margin-top: 8px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.mistake-review-slot { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
+.mistake-review-slot .mistake-card { margin-bottom: 0; background: var(--bg3); }
+.mistake-filters { margin-bottom: 14px; }
+.empty-note {
+  background: var(--bg2); border: 1px dashed var(--border);
+  border-radius: var(--radius); padding: 16px 18px;
+  color: var(--muted); font-size: 14px; line-height: 1.5;
+}
+.adaptive-hint { margin-top: 4px; }
+@media (max-width: 720px) {
+  .mastery-row { grid-template-columns: 1fr; gap: 8px; }
+}

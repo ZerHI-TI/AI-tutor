@@ -30,6 +30,11 @@ const EXPORTED = [
   'reflowText', 'stripRunningLines', 'looksLikeCode', 'readerPrefs',
   'collapseSpacedLetters', 'textForAI', 'findPageRange', 'matchChapterStartPage',
   'parsePdf', 'extractPageImages', 'closeReaderPdf',
+  'notifications',
+  'store_mastery', 'store_mistakes', 'computeMastery', 'updateTopicMastery', 'getTopicMastery', 'getAllMastery',
+  'recordMistake', 'reviewMistake', 'removeMistake', 'getDueMistakes', 'getMistakesForTopic',
+  'getAdaptiveDifficulty', 'buildAdaptivePrompt', 'masteryLevelLabel', 'SRS_INTERVALS_MS', 'SRS_MASTERED_STAGE',
+  'renderMistakes', 'gradeTaskAnswer', 'updateMistakesBadge',
 ];
 
 function createApp(fetchImpl) {
@@ -42,6 +47,15 @@ function createApp(fetchImpl) {
     url: 'https://app.local/'
   });
   const { window } = dom;
+
+  const notifyCalls = [];
+  window.notify = {
+    calls: notifyCalls,
+    setConfig: (cfg) => { notifyCalls.push({ type: 'setConfig', cfg }); return Promise.resolve(); },
+    show: (opts) => { notifyCalls.push({ type: 'show', opts }); return Promise.resolve(); },
+    cancelAll: () => { notifyCalls.push({ type: 'cancelAll' }); return Promise.resolve(); },
+    getPermission: () => { notifyCalls.push({ type: 'getPermission' }); return Promise.resolve('default'); }
+  };
 
   const calls = [];
   const fetchMock = fetchImpl || (async () => { throw new Error('fetch не замокан в этом тесте'); });

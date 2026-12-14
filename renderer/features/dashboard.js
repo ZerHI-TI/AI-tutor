@@ -3,6 +3,7 @@
 /* ================= Дашборд «Сегодня» ================= */
 function renderDashboard() {
   checkOverduePenalties(); // списание XP за просроченные этапы
+  if (typeof notifications !== 'undefined') notifications.rescan();
   const root = document.getElementById('view-dashboard');
   root.innerHTML = '';
   const list = store.disciplines;
@@ -52,6 +53,17 @@ function renderDashboard() {
       block.appendChild(r);
     }
     root.appendChild(block);
+  }
+
+  const dueMistakes = getDueMistakes();
+  if (dueMistakes.length) {
+    const topics = [...new Set(dueMistakes.map(m => m.topic))].slice(0, 3).join(', ');
+    const srsReminder = el(`<div class="reminder today" style="cursor:pointer">
+      <span class="icon" data-icon="target"></span>
+      <div class="rem-text"><strong>Работа над ошибками:</strong> ${dueMistakes.length} заданий готовы к SRS-повторению<div class="rem-sub">${escapeHtml(topics)}</div></div>
+    </div>`);
+    srsReminder.addEventListener('click', () => navigate('mistakes'));
+    root.appendChild(srsReminder);
   }
 
   // График активности (12 недель)

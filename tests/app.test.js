@@ -1583,3 +1583,96 @@ test('findPageRange: диапазон страниц по фрагменту т�
   const miss = app.findPageRange('совершенно другой текст не из книги ' + 'x'.repeat(200), pages);
   assert.strictEqual(Object.keys(miss).length, 0);
 });
+
+
+/* ============ Уведомления ============ */
+function getNotifyShows(app) { return app.notifications ? [] : []; } // placeholder, используем window.notify.calls напрямую
+
+function enableNotifications(app) {
+  app.notifications.config = { ...app.notifications.config, enabled: true };
+}
+
+test('уведомления по умолчанию отключены — show не вызывается', () => {
+  const { app, window } = createApp();
+  const shows = window.notify.calls.filter(c => c.type === 'show');
+  assert.strictEqual(shows.length, 0);
+});
+
+test('уведомления: просроченный этап генерирует show с правильным тегом', () => {
+  const { app, window } = createApp();
+  app.notifications.config = { ...app.notifications.config, enabled: true };
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  fresh.plan.items[0].dueDate = Date.now() - 2 * 86400000;
+  app.saveDiscipline(fresh);
+
+  app.notifications.rescan();
+  const shows = window.notify.calls.filter(c => c.type === 'show');
+  assert.strictEqual(shows.length, 1);
+  assert.match(shows[0].opts.tag, /^overdue:/);
+  assert.match(shows[0].opts.body, /Тема 1/);
+});
+
+test('уведомления: дедупликация — один и тот же тег не показывается дважды подряд', () => {
+  const { app, window } = createApp();
+  app.notifications.config = { ...app.notifications.config, enabled: true };
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  fresh.plan.items[0].dueDate = Date.now() - 86400000;
+  app.saveDiscipline(fresh);
+
+  app.notifications.rescan();
+  app.notifications.rescan();
+  const shows = window.notify.calls.filter(c => c.type === 'show');
+  assert.strictEqual(shows.length, 1);
+});
+
+test('уведомления: этап с дедлайном на сегодня', () => {
+  const { app, window } = createApp();
+  app.notifications.config = { ...app.notifications.config, enabled: true };
+  const d = makeDiscipline(app, 1);
+  const todayMidnight = new Date().setHours(0, 0, 0, 0);
+  const fresh = app.getDiscipline(d.id);
+  fresh.plan.items[0].dueDate = todayMidnight + 12 * 3600000;
+  app.saveDiscipline(fresh);
+
+  app.notifications.collectToday();
+  const shows = window.notify.calls.filter(c => c.type === 'show');
+  assert.strictEqual(shows.length, 1);
+  assert.match(shows[0].opts.tag, /^today:/);
+});
+
+test('уведомления: практика — напоминание, если последняя сессия давно', () => {
+  const { app, window } = createApp();
+  app.notifications.config = { ...app.notifications.config, enabled: true };
+  window.localStorage.setItem('practice_sessions', JSON.stringify([{ id: 'ps1', topic: 'X', tasks: [], date: Date.now() - 48 * 3600000 }]));
+
+  app.notifications.collectPractice();
+  const shows = window.notify.calls.filter(c => c.type === 'show');
+  assert.strictEqual(shows.length, 1);
+  assert.match(shows[0].opts.tag, /^practice:/);
+});
+
+test('уведомления: тихие часы определяются корректно', () => {
+  const { app } = createApp();
+  app.notifications.config = { ...app.notifications.config, enabled: true, quietFrom: '22:00', quietTo: '08:00', quietWeekend: false };
+  assert.ok(app.notifications.isQuiet(new Date('2026-01-01T23:00:00')));
+  assert.ok(!app.notifications.isQuiet(new Date('2026-01-01T10:00:00')));
+  app.notifications.config.quietWeekend = true;
+  assert.ok(app.notifications.isQuiet(new Date('2026-01-03T10:00:00'))); // суббота
+});
+
+test('уведомления: checkOverduePenalties вызывает pushOverdue при включённых уведомлениях', () => {
+  const { app, window } = createApp();
+  app.notifications.config = { ...app.notifications.config, enabled: true };
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  fresh.plan.items[0].dueDate = Date.now() - 86400000;
+  app.saveDiscipline(fresh);
+
+  window.notify.calls.length = 0;
+  app.checkOverduePenalties();
+  const shows = window.notify.calls.filter(c => c.type === 'show');
+  assert.strictEqual(shows.length, 1);
+  assert.match(shows[0].opts.tag, /^overdue:/);
+});

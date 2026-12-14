@@ -6,6 +6,7 @@ let pendingChatContext = null; // {discId, itemId, itemTitle}
 let pendingBookChatContext = null; // {bookId, chapterId, chapterTitle}
 
 function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = null, projectId = null) {
+  if (typeof notifications !== 'undefined') notifications.rescan();
   current = { type, discId, tab, bookId, chapterId, projectId };
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.getElementById('nav-dashboard').classList.toggle('active', type === 'dashboard');
@@ -13,7 +14,9 @@ function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = 
   document.getElementById('nav-settings').classList.toggle('active', type === 'settings');
   document.getElementById('nav-books').classList.toggle('active', type === 'books' || type === 'book');
   document.getElementById('nav-practice').classList.toggle('active', type === 'practice');
+  document.getElementById('nav-mistakes').classList.toggle('active', type === 'mistakes');
   document.getElementById('nav-projects').classList.toggle('active', type === 'projects' || type === 'project');
+  updateMistakesBadge();
   if (type === 'dashboard') {
     renderDashboard();
     document.getElementById('view-dashboard').classList.add('active');
@@ -22,10 +25,14 @@ function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = 
     document.getElementById('view-profile').classList.add('active');
   } else if (type === 'settings') {
     renderAppearanceControls();
+    if (typeof renderNotificationControls !== 'undefined') renderNotificationControls();
     document.getElementById('view-settings').classList.add('active');
   } else if (type === 'practice') {
     renderPractice();
     document.getElementById('view-practice').classList.add('active');
+  } else if (type === 'mistakes') {
+    renderMistakes();
+    document.getElementById('view-mistakes').classList.add('active');
   } else if (type === 'projects') {
     renderProjects();
     document.getElementById('view-projects').classList.add('active');
@@ -49,7 +56,16 @@ function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = 
 document.getElementById('nav-dashboard').addEventListener('click', () => navigate('dashboard'));
 document.getElementById('nav-profile').addEventListener('click', () => navigate('profile'));
 document.getElementById('nav-practice').addEventListener('click', () => navigate('practice'));
+document.getElementById('nav-mistakes').addEventListener('click', () => navigate('mistakes'));
 document.getElementById('nav-projects').addEventListener('click', () => navigate('projects'));
+
+function updateMistakesBadge() {
+  const badge = document.getElementById('mistakes-badge');
+  if (!badge || typeof getDueMistakes !== 'function') return;
+  const n = getDueMistakes().length;
+  badge.textContent = n > 99 ? '99+' : String(n);
+  badge.classList.toggle('hidden', n === 0);
+}
 document.getElementById('nav-books').addEventListener('click', () => navigate('books'));
 document.getElementById('nav-settings').addEventListener('click', () => navigate('settings'));
 

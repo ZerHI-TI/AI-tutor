@@ -23,6 +23,9 @@
       <button class="nav-btn" data-nav="practice" id="nav-practice">
         <span class="icon" data-icon="pencil"></span>Практика
       </button>
+      <button class="nav-btn" data-nav="mistakes" id="nav-mistakes">
+        <span class="icon" data-icon="target"></span>Работа над ошибками<span id="mistakes-badge" class="nav-badge hidden"></span>
+      </button>
       <button class="nav-btn" data-nav="projects" id="nav-projects">
         <span class="icon" data-icon="layers"></span>Проекты
       </button>
@@ -56,6 +59,9 @@
 
       <!-- Практика: генерация заданий по темам -->
       <section id="view-practice" class="view"></section>
+
+      <!-- Работа над ошибками: журнал ошибок и SRS-повторение -->
+      <section id="view-mistakes" class="view"></section>
 
       <!-- Проекты: помощник в создании проектов -->
       <section id="view-projects" class="view"></section>
@@ -143,6 +149,12 @@
           </div>
         </div>
 
+        <div class="settings-group" style="margin-top:24px;max-width:540px" id="notifications-settings">
+          <h3>Уведомления</h3>
+          <p class="hint">Нативные уведомления ОС о просроченных этапах, задачах на сегодня и практике.</p>
+          <div id="notifications-form"></div>
+        </div>
+
         <div class="settings-group" style="margin-top:24px;max-width:540px">
           <h3>Логи ошибок и сбоев генерации</h3>
           <p class="hint">Сюда пишутся: невалидные ответы модели, дубли заданий, ошибки API. Хранятся последние 300 записей локально.</p>
@@ -171,11 +183,13 @@
 
   <script src="core/icons.js"></script>
   <script src="core/storage.js"></script>
+  <script src="core/mastery.js"></script>
   <script src="core/achievements.js"></script>
   <script src="core/logging.js"></script>
   <script src="core/ai.js"></script>
   <script src="core/validation.js"></script>
   <script src="core/ui.js"></script>
+  <script src="core/notifications.js"></script>
   <script src="components/anki.js"></script>
   <script src="core/navigation.js"></script>
   <script src="components/content.js"></script>
@@ -197,6 +211,7 @@
   <script src="core/backup.js"></script>
   <script src="features/settings.js"></script>
   <script src="features/practice.js"></script>
+  <script src="features/mistakes.js"></script>
   <script src="features/projects.js"></script>
   <script src="app.js"></script>
 </body>

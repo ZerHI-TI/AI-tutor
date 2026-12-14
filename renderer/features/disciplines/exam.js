@@ -34,10 +34,15 @@ function renderExamTab(root, d) {
     showLoader('Составляю экзаменационные вопросы...');
     try {
       const topics = d.plan.items.map(i => i.title).join('; ');
+      const weakTopics = getAllMastery(d.id).filter(m => m.totalChecks > 0 && m.score < 75).slice(0, 4);
+      const weakNote = weakTopics.length
+        ? `\n\nСлабые темы ученика по статистике практики (мастерство < 75): ${weakTopics.map(m => `«${m.topic}» (${m.score}/100)`).join(', ')}. Дай этим темам чуть больше внимания в вопросах, проверяя типичные ошибки.` +
+          weakTopics.map(m => buildAdaptivePrompt(m.topic, d.id)).join('')
+        : '';
       const qCount = Math.max(8, s.testQuestions * 2);
       const data = await genJSON(
         'Ты — строгий экзаменатор. Отвечай ТОЛЬКО валидным JSON: {"questions":[{"q":"вопрос","options":["а","б","в","г"],"correct":0,"explanation":"..."}]}. correct — индекс правильного варианта. Пиши на русском.',
-        `Составь итоговый экзамен из ${qCount} вопросов по дисциплине «${d.name}» (цель: ${d.plan.goal}). Темы: ${topics}. Вопросы — по всем темам равномерно, проверяют реальное понимание.`,
+        `Составь итоговый экзамен из ${qCount} вопросов по дисциплине «${d.name}» (цель: ${d.plan.goal}). Темы: ${topics}. Вопросы — по всем темам равномерно, проверяют реальное понимание.` + weakNote,
         'quiz'
       );
       const questions = validateQuestions(data);
@@ -51,8 +56,9 @@ function renderExamTab(root, d) {
         addJournal(d, passed
           ? `Сдан итоговый экзамен по «<strong>${escapeHtml(d.name)}</strong>»: ${pct}%`
           : `Экзамен не сдан: ${pct}% (нужно ${s.passRatio}%)`, passed ? 'pass' : 'fail');
+        updateMistakesBadge();
         setTimeout(() => renderDiscipline(), 1500);
-      });
+      }, { topic: d.name, discId: d.id, discName: d.name, source: 'exam' });
     } catch (e) { showError(area, e); }
     hideLoader();
   });

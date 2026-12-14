@@ -1,17 +1,66 @@
 {
   "name": "ai-tutor",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "description": "AI-тьютор: материалы, задания, тесты и флешкарты",
+  "author": "Ilya",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/app.test.js tests/books.test.js tests/language.test.js"
+    "test": "node --test tests/app.test.js tests/books.test.js tests/language.test.js tests/mastery.test.js",
+    "dist": "electron-builder --win nsis zip",
+    "dist:nsis": "electron-builder --win nsis",
+    "dist:zip": "electron-builder --win zip"
+  },
+  "build": {
+    "appId": "com.aitutor.app",
+    "productName": "AI-тьютор",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "renderer/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/electron-updater/**",
+      "node_modules/@electron/**"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "artifactName": "ai-tutor-${version}-Portable.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ZerHI-TI",
+        "repo": "AI-tutor"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AI-тьютор",
+      "uninstallDisplayName": "AI-тьютор",
+      "artifactName": "ai-tutor-${version}-Setup.${ext}"
+    }
   },
   "devDependencies": {
     "electron": "^33.0.0",
+    "electron-builder": "^26.18.0",
     "jsdom": "^29.1.1"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "jszip": "^3.10.1",
     "pdfjs-dist": "^3.11.174"
   }

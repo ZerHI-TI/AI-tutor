@@ -196,6 +196,7 @@ function removeTotalXP(amount) {
 function checkOverduePenalties() {
   const now = Date.now();
   let penalized = 0, totalDeducted = 0;
+  const penalizedItems = [];
   for (const d of store.disciplines) {
     if (!d.plan) continue;
     let changed = false;
@@ -207,10 +208,12 @@ function checkOverduePenalties() {
       const deducted = removeTotalXP(OVERDUE_XP_PENALTY);
       totalDeducted += deducted;
       addJournal(d, `Просрочен этап <strong>${escapeHtml(item.title)}</strong> — штраф −${deducted} XP`, 'fail');
+      penalizedItems.push({ d, it: item });
     });
     if (changed) saveDiscipline(d);
   }
   if (penalized) showAchToast('Штраф за просрочку', `−${totalDeducted} XP за ${penalized} просроченный этап`, 'alert');
+  if (typeof notifications !== 'undefined') notifications.pushOverdue(penalizedItems);
   return penalized;
 }
 

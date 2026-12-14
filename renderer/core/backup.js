@@ -24,6 +24,8 @@ async function exportBackup() {
     langDict: getLangDict(),
     practiceSessions: store_practice.sessions,
     projects: store_projects.list,
+    topicMastery: store_mastery.topics,
+    mistakeJournal: store_mistakes.entries,
     api: { baseUrl: settings.baseUrl, model: settings.model, roles } // ключ API не экспортируется
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -53,6 +55,8 @@ async function importBackup(data) {
   if (data.practiceSessions) store_practice.sessions = data.practiceSessions;
   if (data.projects) store_projects.list = data.projects;
   if (Array.isArray(data.langDict)) store_lang.entries = data.langDict;
+  if (data.topicMastery && typeof data.topicMastery === 'object') store_mastery.topics = data.topicMastery;
+  if (Array.isArray(data.mistakeJournal)) store_mistakes.entries = data.mistakeJournal;
   if (data.api && typeof data.api === 'object') {
     if (data.api.baseUrl) localStorage.setItem('api_baseurl', String(data.api.baseUrl));
     if (data.api.model) localStorage.setItem('api_model', String(data.api.model));
