@@ -15,6 +15,8 @@ const RANKS = [
 const GENERIC_ACHIEVEMENTS = [
   { id: 'first_disc', icon: 'book', name: 'Первый шаг', desc: 'Создать первую дисциплину' },
   { id: 'first_plan', icon: 'calendar', name: 'Маршрут построен', desc: 'Составить план обучения' },
+  { id: 'planner', icon: 'calendar', name: 'Планировщик', desc: 'Впервые авто-распределить план по датам' },
+  { id: 'steady_rhythm', icon: 'check', name: 'Ровный ритм', desc: 'Закрыть все этапы завершившейся недели' },
   { id: 'first_stage', icon: 'check', name: 'Первый этап', desc: 'Закрыть первый этап плана' },
   { id: 'first_exam', icon: 'award', name: 'Дипломированный', desc: 'Сдать итоговый экзамен по дисциплине' },
   { id: 'exams_3', icon: 'award', name: 'Коллекционер дипломов', desc: 'Сдать итоговые экзамены по 3 дисциплинам' },
@@ -39,6 +41,10 @@ const GENERIC_ACHIEVEMENTS = [
   { id: 'lang_words_50', icon: 'layers', name: 'Собирататель', desc: 'Накопить 50 слов и оборотов в языковом словаре' },
   { id: 'lang_words_200', icon: 'library', name: 'Лексикон', desc: 'Накопить 200 слов и оборотов в языковом словаре' },
   { id: 'lang_review_100', icon: 'graduation', name: 'Полиглот', desc: 'Повторить 100 языковых карточек' },
+  { id: 'pomodoro_first', icon: 'clock', name: 'Первый помидор', desc: 'Завершить первую сессию фокуса' },
+  { id: 'pomodoro_flow', icon: 'flame', name: 'В потоке', desc: 'Завершить 10 сессий фокуса' },
+  { id: 'pomodoro_marathon', icon: 'target', name: 'Марафонец', desc: 'Набрать 600 минут фокуса суммарно' },
+  { id: 'pomodoro_streak', icon: 'check', name: 'Дисциплина', desc: '7 дней подряд с хотя бы одной сессией фокуса' },
   { id: 'night_owl', icon: 'clock', name: 'Ночной студент', desc: 'Заниматься с полуночи до 5 утра', secret: true },
   { id: 'early_bird', icon: 'flame', name: 'Ранняя пташка', desc: 'Заниматься с 5 до 7 утра', secret: true },
   { id: 'weekend', icon: 'calendar', name: 'Выходной? Не слышал', desc: 'Заниматься и в субботу, и в воскресенье одной недели', secret: true },
@@ -51,7 +57,7 @@ function defaultAchState() {
     thematic: {},   // { [discId]: { themes: [{id, title, desc, itemIdxs, xp, sources, locked}], bonus: [{id, title, desc, afterStages, unlocked}], reserve, createdAt } }
     unlocked: {},   // { [achId]: timestamp }
     projectAch: [], // ачивки за завершённые проекты: [{id, name, desc, icon, ts}]
-    counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null },
+    counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null, pomodoroSessions: 0, pomodoroFocusMin: 0, pomodoroStreak: 0 },
     events: [],     // лента: [{date, text, kind}]
     lastActive: null,
     xpPenalty: 0    // суммарный штраф XP за просроченные этапы (вычитается из общего XP)
@@ -513,6 +519,7 @@ function onStageCompleted(d, item) {
   checkBonusAchievements(d);
   bumpCounter('stagesCompleted');
   checkStreakAchievements();
+  if (typeof checkCalendarAchievements === 'function') checkCalendarAchievements();
 }
 
 function onCourseCompleted(d) {
@@ -542,6 +549,19 @@ function bumpCounter(name, n = 1) {
   if (c.langReviewed >= 100) unlockAchievement('lang_review_100');
   if (c.examsPassed >= 3) unlockAchievement('exams_3');
   if (c.booksDone >= 3) unlockAchievement('books_3');
+  if (c.pomodoroSessions >= 1) unlockAchievement('pomodoro_first');
+  if (c.pomodoroSessions >= 10) unlockAchievement('pomodoro_flow');
+  if (c.pomodoroFocusMin >= 600) unlockAchievement('pomodoro_marathon');
+}
+
+function setPomodoroStreak(streak) {
+  const s = getAch();
+  const value = Math.max(0, Math.round(Number(streak) || 0));
+  if (s.counters.pomodoroStreak !== value) {
+    s.counters.pomodoroStreak = value;
+    saveAch(s);
+  }
+  if (value >= 7) unlockAchievement('pomodoro_streak');
 }
 
 function checkStreakAchievements() {

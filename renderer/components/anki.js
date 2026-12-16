@@ -60,7 +60,7 @@ async function moveAnkiNotesToDeck(noteIds, deckName) {
   const ids = noteIds.filter(Boolean);
   if (!ids.length) return;
   const infos = await ankiInvoke('notesInfo', { notes: ids });
-  const cardIds = infos.flatMap(i => i.cards || []);
+  const cardIds = (infos || []).filter(Boolean).flatMap(i => i.cards || []);
   if (cardIds.length) await ankiInvoke('changeDeck', { cards: cardIds, deck: deckName });
 }
 

@@ -218,10 +218,11 @@ function renderProject() {
       for (const m of st.chat) addStepMsg(m.content, m.role === 'user' ? 'user' : 'ai');
       detail.appendChild(stepBox);
       const stepRow = el(`<div class="chat-input-row">
-        <input type="text" placeholder="Вопрос по шагу «${escapeHtml(truncateText(st.title, 30))}»...">
-        <button class="btn small primary">Отправить</button>
+        <input type="text" placeholder="Вопрос по шагу «${escapeHtml(truncateText(st.title, 30))}»..." data-chat-input>
+        <button type="button" class="btn small primary" data-chat-send>Отправить</button>
       </div>`);
       detail.appendChild(stepRow);
+      if (typeof applyHotkeyTitles === 'function') applyHotkeyTitles();
       const stepInput = stepRow.querySelector('input');
       stepRow.querySelector('button').addEventListener('click', async () => {
         const text = stepInput.value.trim();
@@ -271,8 +272,8 @@ function renderProject() {
   chatBlock.appendChild(box);
 
   const row = el(`<div class="chat-input-row">
-    <input id="pj-chat-input" type="text" placeholder="Вопрос по проекту...">
-    <button id="pj-chat-send" class="btn primary"><span class="icon" data-icon="send"></span>Отправить</button>
+    <input id="pj-chat-input" type="text" placeholder="Вопрос по проекту..." data-chat-input>
+    <button id="pj-chat-send" class="btn primary" data-chat-send><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
   chatBlock.appendChild(row);
 
@@ -303,7 +304,7 @@ function renderProject() {
     box.scrollTop = box.scrollHeight;
   }
   row.querySelector('#pj-chat-send').addEventListener('click', send);
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) send(); });
 
   const delBtn = el('<button class="btn danger small" style="margin-top:16px"><span class="icon" data-icon="trash"></span>Удалить проект</button>');
   delBtn.addEventListener('click', () => {

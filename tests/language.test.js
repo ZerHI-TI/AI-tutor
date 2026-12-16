@@ -153,7 +153,11 @@ test('sendLangToAnki: корректный payload для AnkiConnect', async ()
   const create = requests.find(r => r.action === 'createModel');
   assert.strictEqual(create.params.modelName, 'AI-Tutor Basic');
   assert.deepStrictEqual(create.params.inOrderFields, ['Front', 'Back']);
-  assert.strictEqual(calls.length, 4); // modelNames + createModel + createDeck + addNotes
+  assert.strictEqual(calls.length, 6); // modelNames + createModel + createDeck + addNotes + notesInfo + changeDeck
+  const notesInfo = requests.find(r => r.action === 'notesInfo');
+  assert.deepStrictEqual(notesInfo.params.notes, [123]); // null-дубликат отфильтрован
+  const changeDeck = requests.find(r => r.action === 'changeDeck');
+  assert.deepStrictEqual(changeDeck.params, { cards: [124], deck: 'Языковой инструктор' });
 });
 
 test('sendLangToAnki: понятная ошибка при выключенном Anki', async () => {

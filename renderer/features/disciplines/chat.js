@@ -21,8 +21,8 @@ function renderChatTab(root, d) {
   if (!d.chat.length) addMsg('Привет! Я ваш тьютор по дисциплине «' + d.name + '». Спрашивайте что угодно по теме.', 'ai');
 
   const row = el(`<div class="chat-input-row">
-    <input id="chat-input" type="text" placeholder="Ваш вопрос...">
-    <button id="chat-send" class="btn primary"><span class="icon" data-icon="send"></span>Отправить</button>
+    <input id="chat-input" type="text" placeholder="Ваш вопрос..." data-chat-input>
+    <button id="chat-send" class="btn primary" data-chat-send><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
   root.appendChild(box);
   root.appendChild(row);
@@ -66,6 +66,6 @@ function renderChatTab(root, d) {
     box.scrollTop = box.scrollHeight;
   }
   row.querySelector('#chat-send').addEventListener('click', send);
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) send(); });
   pendingChatContext = null;
 }

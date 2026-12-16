@@ -513,14 +513,14 @@ async function parseBookFile(file, onProgress) {
   parseCancelled = false; // новый разбор — сброс отмены
   const ext = ((file.name.match(/\.(\w+)$/) || [])[1] || '').toLowerCase();
   const buf = await file.arrayBuffer();
-  const baseName = file.name.replace(/\.[^.]+$/, '');
+  const baseName = cleanBookTitle(file.name);
 
   let title = baseName, segments = null, pdfPages = null, pdfData = null;
   if (ext === 'txt' || ext === 'md') {
     segments = detectStructure(decodeTextFile(buf)).map(c => ({ title: c.title, text: c.text, children: c.sections }));
   } else if (ext === 'epub') {
     const r = await parseEpub(buf);
-    title = r.title || baseName;
+    title = cleanBookTitle(r.title) || baseName;
     segments = r.chapters.map(c => ({ title: c.title, text: c.text, children: c.sections }));
   } else if (ext === 'pdf') {
     // pdf.js отсоединяет (detach) переданный буфер — отдаём копию, оригинал сохраняем в pdfData

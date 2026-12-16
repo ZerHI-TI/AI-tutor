@@ -7,6 +7,10 @@ function init() {
   updateApiStatus();
   applyAppearance();
   if (typeof notifications !== 'undefined') notifications.init();
+  if (typeof Undo !== 'undefined') {
+    Undo.last();
+    Undo.purgePendingTexts();
+  }
   navigate('dashboard');
 }
 

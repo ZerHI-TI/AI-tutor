@@ -3,12 +3,15 @@
 /* ================= Внешний вид (темы, акцент, шрифт) ================= */
 const THEMES = [
   { id: 'dark', label: 'Тёмная', colors: ['#0f1117', '#171a23', '#6c8cff'] },
-  { id: 'light', label: 'Светлая', colors: ['#f4f6fb', '#ffffff', '#4f6ef7'] }
+  { id: 'light', label: 'Светлая', colors: ['#f4f6fb', '#ffffff', '#4f6ef7'] },
+  { id: 'system', label: 'Системная', colors: ['#0f1117', '#f4f6fb', '#6c8cff'] }
 ];
 const ACCENTS = ['#6c8cff', '#8b6cff', '#4ade80', '#f59e0b', '#ef476f', '#22d3ee'];
 
 function applyAppearance() {
-  const theme = localStorage.getItem('ui_theme') || 'dark';
+  const savedTheme = localStorage.getItem('ui_theme') || 'dark';
+  const systemLight = savedTheme === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+  const theme = savedTheme === 'system' ? (systemLight ? 'light' : 'dark') : savedTheme;
   const accent = localStorage.getItem('ui_accent') || '';
   const font = localStorage.getItem('ui_font') || 'default';
   if (theme === 'light') document.documentElement.dataset.theme = 'light';
@@ -16,6 +19,15 @@ function applyAppearance() {
   if (font !== 'default') document.documentElement.dataset.font = font;
   else delete document.documentElement.dataset.font;
   document.documentElement.style.setProperty('--accent', accent || (theme === 'light' ? '#4f6ef7' : '#6c8cff'));
+}
+
+function openSettingsTab(tab) {
+  if (tab === 'focus' && typeof renderPomodoroSettings === 'function') renderPomodoroSettings();
+  navigate('settings', null, tab);
+  const target = document.getElementById(tab === 'api' ? 'settings-api' : tab === 'focus' ? 'settings-focus' : 'settings-appearance');
+  if (target && typeof target.scrollIntoView === 'function') {
+    try { target.scrollIntoView({ block: 'start' }); } catch { /* не критично */ }
+  }
 }
 
 function renderAppearanceControls() {
@@ -397,8 +409,142 @@ function renderNotificationControls() {
   });
 }
 
-function showToast(text) {
-  showAchToast('AI-тьютор', text, 'award');
+renderNotificationControls();
+/* ================= Горячие клавиши (настройки) ================= */
+function renderHotkeySettings() {
+  const box = document.getElementById('hotkeys-list');
+  if (!box) return;
+  const bindings = getBindings();
+  box.innerHTML = '';
+  for (const action of ACTIONS) {
+    const combo = bindings[action.id] || '';
+    const isDefault = combo === normalizeCombo(action.defaultCombo);
+    const lock = action.reserved
+      ? `<span class="hotkey-lock" title="Зарезервировано, нельзя переназначить">${icon('lock')}</span>`
+      : '';
+    const row = el(`<div class="hotkey-row" data-action="${action.id}">
+      <div class="hotkey-name">${escapeHtml(action.title)}${lock}</div>
+      <kbd class="hotkey-combo">${escapeHtml(combo ? comboLabel(combo) : '—')}</kbd>
+      <div class="hotkey-row-actions">
+        <button class="btn small hotkey-edit" ${action.reserved ? 'disabled' : ''}>Изменить</button>
+        <button class="btn small hotkey-reset" ${action.reserved || isDefault ? 'disabled' : ''}>Сбросить</button>
+      </div>
+    </div>`);
+    const editBtn = row.querySelector('.hotkey-edit');
+    const resetBtn = row.querySelector('.hotkey-reset');
+    if (!action.reserved) editBtn.addEventListener('click', () => openHotkeyRecorder(action.id));
+    resetBtn.addEventListener('click', () => {
+      resetBinding(action.id);
+      renderHotkeySettings();
+      if (typeof refreshHotkeyHelp === 'function') refreshHotkeyHelp();
+    });
+    box.appendChild(row);
+  }
 }
 
-renderNotificationControls();
+function openHotkeyRecorder(id) {
+  const action = ACTIONS.find(a => a.id === id);
+  if (!action || action.reserved) return null;
+  if (document.getElementById('hotkey-record-modal')) return null;
+
+  let combo = '';
+  const overlay = el(`<div id="hotkey-record-modal" class="modal-overlay hotkey-record" role="dialog" aria-modal="true" aria-label="Новая комбинация">
+    <div class="modal">
+      <h3>${escapeHtml(action.title)}</h3>
+      <p class="hint">Нажмите новую комбинацию: модификатор Ctrl или Alt и клавиша. Esc — отмена записи.</p>
+      <div class="hotkey-capture" tabindex="0">Нажмите комбинацию…</div>
+      <div class="hotkey-record-msg settings-msg"></div>
+      <div class="modal-actions">
+        <button class="btn hotkey-record-cancel">Отмена</button>
+        <button class="btn danger hotkey-record-replace hidden">Заменить</button>
+        <button class="btn primary hotkey-record-save" disabled>Сохранить</button>
+      </div>
+    </div>
+  </div>`);
+  document.body.appendChild(overlay);
+
+  const capture = overlay.querySelector('.hotkey-capture');
+  const msg = overlay.querySelector('.hotkey-record-msg');
+  const saveBtn = overlay.querySelector('.hotkey-record-save');
+  const replaceBtn = overlay.querySelector('.hotkey-record-replace');
+  let check = { ok: false, reason: 'empty' };
+
+  const refresh = () => {
+    check = combo ? validateHotkeyCombo(id, combo) : { ok: false, reason: 'empty' };
+    msg.className = 'hotkey-record-msg settings-msg';
+    if (check.ok) {
+      msg.textContent = 'Комбинация свободна: ' + comboLabel(combo);
+      msg.classList.add('ok');
+    } else if (check.reason === 'conflict') {
+      msg.textContent = `Комбинация занята действием «${check.conflictTitle}». Можно явно заменить.`;
+      msg.classList.add('err');
+    } else if (check.reason === 'modifier') {
+      msg.textContent = 'Нужен минимум один модификатор: Ctrl или Alt.';
+      msg.classList.add('err');
+    } else if (check.reason === 'reserved') {
+      msg.textContent = 'Эта комбинация зарезервирована и недоступна.';
+      msg.classList.add('err');
+    } else if (check.reason === 'invalid') {
+      msg.textContent = 'Комбинацию не удалось распознать.';
+      msg.classList.add('err');
+    }
+    saveBtn.disabled = !check.ok;
+    replaceBtn.classList.toggle('hidden', check.reason !== 'conflict');
+  };
+
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+  };
+
+  const afterSave = () => {
+    close();
+    renderHotkeySettings();
+    if (typeof applyHotkeyTitles === 'function') applyHotkeyTitles();
+    if (typeof refreshHotkeyHelp === 'function') refreshHotkeyHelp();
+  };
+
+  function onKey(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') { close(); return; }
+    const next = comboFromEvent(e);
+    if (!next) return;
+    combo = next;
+    capture.textContent = comboLabel(combo);
+    refresh();
+  }
+
+  document.addEventListener('keydown', onKey, true);
+  overlay.querySelector('.hotkey-record-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+
+  saveBtn.addEventListener('click', () => {
+    if (!check.ok) return;
+    const result = setBinding(id, combo);
+    if (!result.ok) { refresh(); return; }
+    afterSave();
+  });
+
+  replaceBtn.addEventListener('click', () => {
+    const result = setBinding(id, combo, { replace: true });
+    if (!result.ok) { refresh(); return; }
+    afterSave();
+  });
+
+  capture.focus();
+  return overlay;
+}
+
+const hotkeysResetBtn = document.getElementById('hotkeys-reset');
+if (hotkeysResetBtn) {
+  hotkeysResetBtn.addEventListener('click', () => {
+    showConfirmModal('Сбросить горячие клавиши?', 'Все комбинации вернутся к стандартным.', () => {
+      resetBindings();
+      renderHotkeySettings();
+      if (typeof refreshHotkeyHelp === 'function') refreshHotkeyHelp();
+    });
+  });
+}
+
+renderHotkeySettings();

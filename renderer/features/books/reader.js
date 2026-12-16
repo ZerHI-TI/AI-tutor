@@ -447,8 +447,8 @@ async function renderChapter(root, book) {
   for (const m of book.chat) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
   if (!book.chat.length) addMsg(`Привет! Спрашивайте что угодно по книге «${book.title}» — поясню, разжую, приведу примеры.`, 'ai');
   const row = el(`<div class="chat-input-row">
-    <input type="text" placeholder="Вопрос по главе «${escapeHtml(truncateText(ch.title, 40))}»...">
-    <button class="btn primary chat-send-btn"><span class="icon" data-icon="send"></span>Отправить</button>
+    <input type="text" placeholder="Вопрос по главе «${escapeHtml(truncateText(ch.title, 40))}»..." data-chat-input>
+    <button class="btn primary chat-send-btn" data-chat-send><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
   chatBlock.appendChild(box);
   chatBlock.appendChild(row);
@@ -482,5 +482,5 @@ async function renderChapter(root, book) {
     box.scrollTop = box.scrollHeight;
   }
   row.querySelector('.chat-send-btn').addEventListener('click', send);
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) send(); });
 }

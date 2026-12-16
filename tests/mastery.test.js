@@ -179,6 +179,23 @@ test('renderMistakes: карточка SRS повторения и обновл�
   assert.ok(document.querySelector('#mist-due-list .ok-note').textContent.includes('Верно!'));
 });
 
+test('removeTopicMastery: удаляет одну тему и её строку из блока мастерства', () => {
+  const { app, document } = createApp();
+  app.updateTopicMastery({ topic: 'Алгебра', discId: 'd1', score: 0.5, attempts: 2, timeSec: 50 });
+  app.updateTopicMastery({ topic: 'Геометрия', discId: 'd1', score: 1, attempts: 1, timeSec: 30 });
+  app.navigate('mistakes');
+
+  const rows = document.querySelectorAll('.mastery-row');
+  assert.strictEqual(rows.length, 2);
+  rows[0].querySelector('.mastery-del').click();
+  assert.ok(document.querySelector('.modal-yes'), 'должно появиться подтверждение');
+  document.querySelector('.modal-yes').click();
+
+  assert.strictEqual(app.getAllMastery().length, 1);
+  assert.strictEqual(app.getAllMastery()[0].topic, 'Геометрия');
+  assert.strictEqual(document.querySelectorAll('.mastery-row').length, 1);
+});
+
 test('бэкап: мастерство и журнал ошибок экспортируются и восстанавливаются', async () => {
   const first = createApp();
   first.app.updateTopicMastery({ topic: 'Rust', score: 0.5, attempts: 2, timeSec: 50 });

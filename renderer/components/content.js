@@ -4,9 +4,9 @@
 function renderQuiz(container, questions, onFinish, opts = null) {
   let answered = 0, correctCount = 0, qStart = Date.now();
   questions.forEach((q, qi) => {
-    const box = el(`<div class="quiz-q"><div class="q-text">${qi + 1}. ${escapeHtml(q.q)}</div></div>`);
+    const box = el(`<div class="quiz-q"><div class="q-text">${qi + 1}. ${mdInline(q.q)}</div></div>`);
     q.options.forEach((opt, oi) => {
-      const btn = el(`<button class="quiz-opt">${escapeHtml(opt)}</button>`);
+      const btn = el(`<button class="quiz-opt">${mdInline(opt)}</button>`);
       btn.addEventListener('click', () => {
         const timeSec = Math.max(1, Math.round((Date.now() - qStart) / 1000));
         qStart = Date.now();
@@ -17,7 +17,7 @@ function renderQuiz(container, questions, onFinish, opts = null) {
         });
         if (isCorrect) correctCount++;
         else btn.classList.add('wrong');
-        if (q.explanation) box.appendChild(el(`<div class="quiz-expl">${escapeHtml(q.explanation)}</div>`));
+        if (q.explanation) box.appendChild(el(`<div class="quiz-expl">${mdInline(q.explanation)}</div>`));
         if (opts && opts.topic) {
           updateTopicMastery({ topic: opts.topic, discId: opts.discId, score: isCorrect ? 1 : 0, attempts: 1, timeSec, difficulty: opts.difficulty || 7 });
           if (!isCorrect) {
@@ -45,15 +45,23 @@ function renderQuiz(container, questions, onFinish, opts = null) {
   }
 }
 
-function renderFlashcards(container, cards, onFlip) {
+function renderFlashcards(container, cards, onFlip, opts = null) {
   const grid = el('<div class="cards-grid"></div>');
   cards.forEach((c, idx) => {
     const card = el(`<div class="flashcard">
       <div class="flashcard-inner">
-        <div class="flash-face flash-front">${escapeHtml(c.front)}</div>
-        <div class="flash-face flash-back">${escapeHtml(c.back)}</div>
+        <div class="flash-face flash-front">${mdInline(c.front)}</div>
+        <div class="flash-face flash-back">${mdInline(c.back)}</div>
       </div>
     </div>`);
+    if (opts && typeof opts.onDelete === 'function') {
+      const del = el('<button class="btn small danger flashcard-del" title="Удалить карточку"><span class="icon" data-icon="trash"></span></button>');
+      del.addEventListener('click', e => {
+        e.stopPropagation();
+        opts.onDelete(idx, c);
+      });
+      card.appendChild(del);
+    }
     card.addEventListener('click', () => {
       card.classList.toggle('flipped');
       if (card.classList.contains('flipped') && onFlip) onFlip(idx);
@@ -85,7 +93,7 @@ function renderTasks(container, tasks, offset = 0, ctx = null) {
     let shownAt = Date.now(), focusedAt = null;
     const card = el(`<div class="task-card">
       <div class="task-num">Задание ${offset + i + 1} · до ${baseXP} XP<span class="task-status"></span></div>
-      <div class="task-q">${escapeHtml(t.question)}</div>
+      <div class="task-q">${mdInline(t.question)}</div>
     </div>`);
     const status = card.querySelector('.task-status');
     const renderStatus = () => {
@@ -103,7 +111,7 @@ function renderTasks(container, tasks, offset = 0, ctx = null) {
         fb.innerHTML = '';
         if (!t.feedback) return;
         const srsNote = !t.accepted && ctx.topic ? '<div class="disc-meta" style="margin-top:4px">Ошибка записана в журнал — авто-повторение через 10 мин</div>' : '';
-        fb.appendChild(el(`<div class="${t.accepted ? 'ok-note' : 'task-fb-bad'}">${t.accepted ? 'Ответ принят. ' : ''}${escapeHtml(t.feedback)}</div>`));
+        fb.appendChild(el(`<div class="${t.accepted ? 'ok-note' : 'task-fb-bad'}">${t.accepted ? 'Ответ принят. ' : ''}${mdInline(t.feedback)}</div>`));
         if (srsNote) fb.appendChild(el(`<div>${srsNote}</div>`));
       };
       renderFeedback();
@@ -129,7 +137,7 @@ function renderTasks(container, tasks, offset = 0, ctx = null) {
             if (!t._counted) { t._counted = true; bumpCounter('tasksAccepted'); }
           }
           if (ctx.topic) {
-            updateTopicMastery({ topic: ctx.topic, discId: ctx.discId, score: t.accepted ? t.score : 0, attempts: t.attempts, timeSec, difficulty: t.xp || null });
+            updateTopicMastery({ topic: ctx.topic, discId: ctx.discId, score: t.accepted ? t.score : 0, attempts: t.attempts, timeSec, difficulty: t.xp || null, sourceId: t.id });
             if (!t.accepted) {
               const mis = recordMistake({
                 topic: ctx.topic, discId: ctx.discId, discName: ctx.discName,
@@ -156,7 +164,10 @@ function renderTasks(container, tasks, offset = 0, ctx = null) {
       if (ctx.onDelete) {
         const del = el('<button class="btn small danger" title="Удалить задание — начисленный за него опыт сохранится"><span class="icon" data-icon="trash"></span></button>');
         del.addEventListener('click', () => {
-          showConfirmModal('Удалить задание?', 'Задание исчезнет из списка, но начисленный за него опыт и прогресс сохранятся.', () => ctx.onDelete(t));
+          showConfirmModal('Удалить задание?', 'Задание исчезнет из списка. Мастерство по теме будет пересчитано без учёта этого задания.', () => {
+            if (t.id) removeTopicMasterySource(t.id);
+            ctx.onDelete(t);
+          });
         });
         row.appendChild(del);
       }

@@ -78,11 +78,34 @@ function saveDiscipline(disc) {
 function getDiscipline(id) { return store.disciplines.find(d => d.id === id); }
 
 function todayKey() { return new Date().toISOString().slice(0, 10); }
+
+/* Дневная активность хранит либо число действий, либо { count, focusSec } —
+   формат объекта появляется после первой фокус-сессии дня. */
+function activityDayValue(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return { count: Math.max(0, Number(value.count) || 0), focusSec: Math.max(0, Number(value.focusSec) || 0) };
+  }
+  return { count: Math.max(0, Number(value) || 0), focusSec: 0 };
+}
+
 function recordActivity() {
   const a = store.activity;
-  a[todayKey()] = (a[todayKey()] || 0) + 1;
+  const key = todayKey();
+  const day = activityDayValue(a[key]);
+  a[key] = day.focusSec ? { count: day.count + 1, focusSec: day.focusSec } : day.count + 1;
   store.activity = a;
   checkActivityAchievements();
+}
+
+/* Секунды фокуса за день дописываются в дневную запись активности */
+function recordFocusActivity(dateKey, sec) {
+  const add = Math.max(0, Math.round(Number(sec) || 0));
+  if (!dateKey || !add) return 0;
+  const a = store.activity;
+  const day = activityDayValue(a[dateKey]);
+  a[dateKey] = { count: day.count, focusSec: day.focusSec + add };
+  store.activity = a;
+  return add;
 }
 
 function calcStreak() {

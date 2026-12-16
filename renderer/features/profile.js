@@ -8,9 +8,12 @@ function renderActivityHeatmap(container) {
   start.setDate(start.getDate() - 83);
   start.setDate(start.getDate() - start.getDay() + 1); // к понедельнику
   for (let d = new Date(start); d <= new Date(); d.setDate(d.getDate() + 1)) {
-    const n = a[d.toISOString().slice(0, 10)] || 0;
+    const day = activityDayValue(a[d.toISOString().slice(0, 10)]);
+    const focusMin = Math.round(day.focusSec / 60);
+    const n = day.count + focusMin;
     const lvl = n === 0 ? 0 : n < 3 ? 1 : n < 6 ? 2 : 3;
-    grid.appendChild(el(`<div class="activity-cell${lvl ? ' l' + lvl : ''}" title="${d.toLocaleDateString('ru-RU')}: ${n} действий"></div>`));
+    const focusNote = focusMin > 0 ? ` · фокус ${focusMin} мин` : '';
+    grid.appendChild(el(`<div class="activity-cell${lvl ? ' l' + lvl : ''}" title="${d.toLocaleDateString('ru-RU')}: ${day.count} действий${focusNote}"></div>`));
   }
   container.appendChild(grid);
   container.appendChild(el('<div class="activity-legend">меньше <div class="activity-cell"></div><div class="activity-cell l1"></div><div class="activity-cell l2"></div><div class="activity-cell l3"></div> больше</div>'));

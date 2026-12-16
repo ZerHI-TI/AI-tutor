@@ -71,12 +71,88 @@ function renderDiscSettingsTab(root, d) {
 
   g2.querySelector('#s-delete').addEventListener('click', () => {
     showConfirmModal('Удалить дисциплину?', `«${d.name}» будет удалена со всем прогрессом безвозвратно.`, () => {
-      store.disciplines = store.disciplines.filter(x => x.id !== d.id);
+      const list = store.disciplines;
+      const index = list.findIndex(x => x.id === d.id);
+      const related = {};
       const st = getAch();
-      delete st.thematic[d.id];
-      saveAch(st);
+      if (st.thematic && Object.prototype.hasOwnProperty.call(st.thematic, d.id)) {
+        try { related.achThematic = JSON.parse(JSON.stringify(st.thematic[d.id])); } catch { /* пропускаем */ }
+      }
+      const mastery = {};
+      const topics = store_mastery.topics;
+      for (const key of Object.keys(topics)) {
+        if (topics[key] && topics[key].discId === d.id) {
+          try { mastery[key] = JSON.parse(JSON.stringify(topics[key])); } catch { /* пропускаем */ }
+        }
+      }
+      if (Object.keys(mastery).length) related.mastery = mastery;
+      const mistakes = store_mistakes.entries.filter(m => m && m.discId === d.id);
+      if (mistakes.length) {
+        try { related.mistakes = JSON.parse(JSON.stringify(mistakes)); } catch { /* пропускаем */ }
+      }
+      if (typeof Undo !== 'undefined') {
+        let snapshot;
+        try { snapshot = JSON.parse(JSON.stringify(d)); } catch { snapshot = d; }
+        Undo.push({
+          kind: 'discipline.delete',
+          label: `Дисциплина «${d.name}»`,
+          payload: { discipline: snapshot, index, related }
+        });
+      }
+      store.disciplines = store.disciplines.filter(x => x.id !== d.id);
+      const st2 = getAch();
+      delete st2.thematic[d.id];
+      saveAch(st2);
+      removeDisciplineMastery(d.id);
+      removeDisciplineMistakes(d.id);
       navigate('dashboard');
     });
+  });
+}
+
+if (typeof Undo !== 'undefined') {
+  Undo.registerHandler('discipline.delete', payload => {
+    const p = payload || {};
+    const disc = p.discipline;
+    if (!disc || !disc.id) return false;
+    const list = store.disciplines;
+    if (list.some(x => x.id === disc.id)) return false;
+    let copy;
+    try { copy = JSON.parse(JSON.stringify(disc)); } catch { copy = disc; }
+    const idx = Math.max(0, Math.min(Number.isInteger(p.index) ? p.index : list.length, list.length));
+    list.splice(idx, 0, copy);
+    store.disciplines = list;
+    const related = p.related && typeof p.related === 'object' ? p.related : null;
+    if (related) {
+      if (related.achThematic && typeof getAch === 'function' && typeof saveAch === 'function') {
+        const st = getAch();
+        if (!st.thematic) st.thematic = {};
+        if (!st.thematic[disc.id]) {
+          st.thematic[disc.id] = JSON.parse(JSON.stringify(related.achThematic));
+          saveAch(st);
+        }
+      }
+      if (related.mastery && typeof store_mastery !== 'undefined') {
+        const all = store_mastery.topics;
+        let changed = false;
+        for (const [key, entry] of Object.entries(related.mastery)) {
+          if (!all[key]) {
+            all[key] = JSON.parse(JSON.stringify(entry));
+            changed = true;
+          }
+        }
+        if (changed) store_mastery.topics = all;
+      }
+      if (Array.isArray(related.mistakes) && typeof store_mistakes !== 'undefined') {
+        const entries = store_mistakes.entries;
+        const ids = new Set(entries.map(m => m && m.id));
+        const added = related.mistakes.filter(m => m && (!m.id || !ids.has(m.id)));
+        if (added.length) {
+          store_mistakes.entries = entries.concat(JSON.parse(JSON.stringify(added)));
+        }
+      }
+    }
+    return true;
   });
 }
 

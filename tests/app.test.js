@@ -886,6 +886,10 @@ test('anki: отправка карточек через AnkiConnect', async () 
       const req = JSON.parse(opts.body);
       ankiCalls.push(req);
       if (req.action === 'modelNames') return { ok: true, json: async () => ({ result: ['Basic'], error: null }) };
+      if (req.action === 'notesInfo') {
+        return { ok: true, json: async () => ({ result: req.params.notes.map(n => ({ noteId: n, cards: [n + 1] })), error: null }) };
+      }
+      if (req.action === 'changeDeck') return { ok: true, json: async () => ({ result: null, error: null }) };
       return { ok: true, json: async () => ({ result: [101, null, 103], error: null }) };
     }
     throw new Error('unexpected url ' + url);
@@ -896,6 +900,11 @@ test('anki: отправка карточек через AnkiConnect', async () 
 
   const result = await app.sendToAnki(d, item);
   assert.strictEqual(result.filter(x => x !== null).length, 2);
+  // карточки созданных заметок перенесены в нужную колоду (обход бага AnkiConnect)
+  const notesInfo = ankiCalls.find(c => c.action === 'notesInfo');
+  assert.deepStrictEqual(notesInfo.params.notes, [101, 103]);
+  const changeDeck = ankiCalls.find(c => c.action === 'changeDeck');
+  assert.deepStrictEqual(changeDeck.params, { cards: [102, 104], deck: 'Тестовая дисциплина' });
   const req = ankiCalls.find(c => c.action === 'addNotes');
   assert.strictEqual(req.params.notes.length, 3);
   assert.strictEqual(req.params.notes[0].deckName, 'Тестовая дисциплина');
@@ -1675,4 +1684,762 @@ test('уведомления: checkOverduePenalties вызывает pushOverdue
   const shows = window.notify.calls.filter(c => c.type === 'show');
   assert.strictEqual(shows.length, 1);
   assert.match(shows[0].opts.tag, /^overdue:/);
+});
+
+
+/* ============ Командная палитра (Ctrl+K) ============ */
+function cmdkKey(document, target, key, opts = {}) {
+  const ev = new document.defaultView.KeyboardEvent('keydown', {
+    key, code: opts.code || '', ctrlKey: !!opts.ctrlKey, metaKey: !!opts.metaKey,
+    shiftKey: !!opts.shiftKey, bubbles: true, cancelable: true
+  });
+  target.dispatchEvent(ev);
+  return ev;
+}
+
+function cmdkType(document, input, value) {
+  input.value = value;
+  input.dispatchEvent(new document.defaultView.Event('input', { bubbles: true }));
+}
+
+function seedCmdkData(app, window) {
+  const d = makeDiscipline(app, 1);
+  app.saveBook({
+    id: 'b1', title: 'Английская книга', format: 'txt', createdAt: Date.now(),
+    lang: 'английский', langMode: 'read', hasPdf: false,
+    chapters: [{ id: 'ch1', title: 'Уникальная глава', status: 'unread', sections: [] }],
+    finalExam: null, chat: [], doneAt: null
+  });
+  window.localStorage.setItem('projects', JSON.stringify([
+    { id: 'p1', name: 'Проектная работа', desc: 'описание', steps: [], chat: [] }
+  ]));
+  return d;
+}
+
+test('cmdk: buildCommands собирает все секции, пустые секции отсутствуют', () => {
+  const empty = createApp();
+  const emptyGroups = [...new Set(empty.app.buildCommands().map(c => c.group))];
+  assert.deepStrictEqual(emptyGroups, ['Переход', 'Действия']);
+
+  const { app, window } = createApp();
+  seedCmdkData(app, window);
+  const commands = app.buildCommands();
+  const groups = [...new Set(commands.map(c => c.group))];
+  assert.deepStrictEqual(groups, ['Переход', 'Дисциплины', 'Книги', 'Проекты', 'Действия']);
+  assert.ok(commands.every(c => c.id && c.title && typeof c.run === 'function'));
+  assert.ok(commands.some(c => c.id === 'disc:d_test:chat' && c.group === 'Дисциплины'));
+  assert.ok(commands.some(c => c.id === 'book:b1:lang' && c.group === 'Книги'));
+  assert.ok(commands.some(c => c.id === 'book:b1:chapter:ch1' && c.group === 'Книги'));
+  assert.ok(commands.some(c => c.id === 'project:p1' && c.group === 'Проекты'));
+});
+
+test('cmdk: filterCommands("чат") находит чат дисциплины и команды книги', () => {
+  const { app, window } = createApp();
+  seedCmdkData(app, window);
+  const ids = app.filterCommands('чат').map(c => c.id);
+  assert.ok(ids.includes('disc:d_test:chat'), 'команда чата дисциплины');
+  assert.ok(ids.includes('book:b1'), 'команда книги');
+  assert.ok(ids.includes('book:b1:chapter:ch1'), 'команда главы книги');
+  // регистр и ё→е
+  const normalized = app.filterCommands('ТЕМНАЯ').map(c => c.id);
+  assert.ok(normalized.includes('action:theme-dark'));
+});
+
+test('cmdk: Ctrl+K открывает и повторно закрывает, Esc закрывает, фокус возвращается', () => {
+  const { app, document, window } = createApp();
+  const field = document.createElement('input');
+  document.body.appendChild(field);
+  field.focus();
+
+  const openEv = cmdkKey(document, field, 'k', { ctrlKey: true, code: 'KeyK' });
+  assert.ok(openEv.defaultPrevented);
+  const overlay = document.getElementById('cmdk');
+  assert.ok(overlay);
+  assert.strictEqual(overlay.getAttribute('role'), 'dialog');
+  assert.strictEqual(overlay.getAttribute('aria-modal'), 'true');
+  assert.strictEqual(overlay.getAttribute('aria-label'), 'Командная палитра');
+  assert.strictEqual(document.activeElement.id, 'cmdk-input');
+  assert.strictEqual(overlay.querySelector('.cmdk-row[aria-selected="true"]').dataset.index, '0');
+
+  cmdkKey(document, document.activeElement, 'k', { ctrlKey: true, code: 'KeyK' });
+  assert.ok(!document.getElementById('cmdk'));
+  assert.strictEqual(document.activeElement, field);
+
+  cmdkKey(document, field, 'k', { metaKey: true, code: 'KeyK' });
+  assert.ok(document.getElementById('cmdk'));
+  cmdkKey(document, document.getElementById('cmdk-input'), 'Escape');
+  assert.ok(!document.getElementById('cmdk'));
+  assert.strictEqual(document.activeElement, field);
+});
+
+test('cmdk: Enter выполняет команду, вызывает navigate и закрывает палитру', () => {
+  const { app, document, window, sandbox } = createApp();
+  seedCmdkData(app, window);
+  const navCalls = [];
+  sandbox.navigate = (...args) => navCalls.push(args);
+
+  app.openCommandPalette();
+  const input = document.getElementById('cmdk-input');
+  cmdkType(document, input, 'Дашборд');
+  const enterEv = cmdkKey(document, input, 'Enter');
+  assert.ok(enterEv.defaultPrevented);
+  assert.deepStrictEqual(navCalls[0], ['dashboard']);
+  assert.ok(!document.getElementById('cmdk'));
+
+  // команда главы книги передаёт нужные аргументы
+  app.openCommandPalette();
+  cmdkType(document, document.getElementById('cmdk-input'), 'Уникальная');
+  cmdkKey(document, document.getElementById('cmdk-input'), 'Enter');
+  assert.deepStrictEqual(navCalls[1], ['book', null, null, 'b1', 'ch1']);
+
+  // команда проекта
+  app.openCommandPalette();
+  cmdkType(document, document.getElementById('cmdk-input'), 'Проектная');
+  cmdkKey(document, document.getElementById('cmdk-input'), 'Enter');
+  assert.deepStrictEqual(navCalls[2], ['project', null, null, null, null, 'p1']);
+});
+
+test('cmdk: «Недавние» сохраняются в localStorage и поднимаются в топ', () => {
+  const { app, document, window, sandbox } = createApp();
+  sandbox.navigate = () => {};
+  app.openCommandPalette();
+  let input = document.getElementById('cmdk-input');
+  cmdkType(document, input, 'Дашборд');
+  cmdkKey(document, input, 'Enter');
+
+  const recent = JSON.parse(window.localStorage.getItem('cmdk_recent'));
+  assert.deepStrictEqual(recent, ['nav:dashboard']);
+
+  app.openCommandPalette();
+  const overlay = document.getElementById('cmdk');
+  const titles = [...overlay.querySelectorAll('.cmdk-group-title')].map(el => el.textContent);
+  assert.strictEqual(titles[0], 'Недавние');
+  const firstRow = overlay.querySelector('.cmdk-row');
+  assert.strictEqual(firstRow.querySelector('.cmdk-row-title').textContent, 'Дашборд');
+  assert.strictEqual(firstRow.getAttribute('aria-selected'), 'true');
+  // в обычных секциях команда не дублируется
+  const dashboardRows = [...overlay.querySelectorAll('.cmdk-row-title')].filter(el => el.textContent === 'Дашборд');
+  assert.strictEqual(dashboardRows.length, 1);
+  app.closeCommandPalette();
+
+  // храним не больше пяти последних команд
+  app.openCommandPalette();
+  input = document.getElementById('cmdk-input');
+  for (const q of ['Профиль', 'Практика', 'Книги', 'Проекты', 'Настройки']) {
+    app.closeCommandPalette();
+    app.openCommandPalette();
+    input = document.getElementById('cmdk-input');
+    cmdkType(document, input, q);
+    cmdkKey(document, input, 'Enter');
+  }
+  const capped = JSON.parse(window.localStorage.getItem('cmdk_recent'));
+  assert.strictEqual(capped.length, 5);
+});
+
+test('cmdk: новая сессия практики фокусирует поле ввода темы', () => {
+  const { app, document, window, sandbox } = createApp();
+  sandbox.navigate = () => {};
+  const topicInput = document.createElement('input');
+  topicInput.id = 'pr-custom';
+  document.body.appendChild(topicInput);
+  app.openCommandPalette();
+  const input = document.getElementById('cmdk-input');
+  cmdkType(document, input, 'Новая сессия практики');
+  cmdkKey(document, input, 'Enter');
+  assert.strictEqual(document.activeElement, topicInput);
+});
+
+test('cmdk: удалённая цель тихо закрывает палитру без вызова navigate', () => {
+  const { app, document, window, sandbox } = createApp();
+  const d = makeDiscipline(app, 1);
+  const navCalls = [];
+  sandbox.navigate = (...args) => navCalls.push(args);
+  app.openCommandPalette();
+  app.store.disciplines = [];
+  const input = document.getElementById('cmdk-input');
+  cmdkType(document, input, 'Тестовая дисциплина · Чат');
+  cmdkKey(document, input, 'Enter');
+  assert.ok(!document.getElementById('cmdk'));
+  assert.strictEqual(navCalls.length, 0);
+});
+
+test('cmdk: книги группируются «Книга → Главы», заголовки книг очищаются', () => {
+  const { app, document } = createApp();
+  assert.strictEqual(app.cleanBookTitle('C:\\Books\\01_N_Prokhorenok_JavaScript_(1).pdf'), 'N Prokhorenok JavaScript');
+  assert.strictEqual(app.cleanBookTitle('/tmp/books/02. Английская_книга.txt'), 'Английская книга');
+  assert.strictEqual(app.cleanBookTitle('Английская книга'), 'Английская книга');
+
+  app.saveBook({
+    id: 'b2', title: 'C:\\Books\\01_N_Prokhorenok_JavaScript_(1).pdf', format: 'pdf', createdAt: Date.now(),
+    lang: '', langMode: 'read', hasPdf: false,
+    chapters: [
+      { id: 'ch1', title: 'Глава 1. Введение', status: 'unread', sections: [] },
+      { id: 'ch2', title: 'Глава 2. Функции', status: 'unread', sections: [] }
+    ],
+    finalExam: null, chat: [], doneAt: null
+  });
+
+  const commands = app.buildCommands();
+  const bookCmd = commands.find(c => c.id === 'book:b2');
+  assert.strictEqual(bookCmd.title, 'N Prokhorenok JavaScript');
+  const ch1 = commands.find(c => c.id === 'book:b2:chapter:ch1');
+  assert.strictEqual(ch1.title, 'Глава 1. Введение');
+  assert.strictEqual(ch1.parentId, 'book:b2');
+  assert.strictEqual(ch1.subgroup, 'N Prokhorenok JavaScript → Главы');
+  assert.ok(!ch1.title.includes('Prokhorenok'));
+
+  const ids = app.filterCommands('Prokhorenok').map(c => c.id);
+  assert.ok(ids.includes('book:b2:chapter:ch2'), 'поиск по очищенному названию книги находит главу');
+
+  app.openCommandPalette();
+  const overlay = document.getElementById('cmdk');
+  // книга изначально свёрнута: глав и их группы нет
+  assert.strictEqual(overlay.querySelector('.cmdk-subgroup-title'), null);
+  assert.ok(![...overlay.querySelectorAll('.cmdk-row-title')].some(el => el.textContent === 'Глава 1. Введение'));
+  const findBookRow = () => [...overlay.querySelectorAll('.cmdk-row')]
+    .find(row => row.querySelector('.cmdk-row-title').textContent === 'N Prokhorenok JavaScript');
+  const firstToggle = findBookRow().querySelector('.cmdk-book-toggle');
+  assert.ok(firstToggle);
+  assert.strictEqual(firstToggle.getAttribute('aria-expanded'), 'false');
+
+  // клик по стрелке раскрывает главы, повторный — сворачивает
+  firstToggle.click();
+  const subgroup = overlay.querySelector('.cmdk-subgroup-title');
+  assert.ok(subgroup);
+  assert.strictEqual(subgroup.textContent, 'N Prokhorenok JavaScript → Главы');
+  const chapterRow = [...overlay.querySelectorAll('.cmdk-row')]
+    .find(row => row.querySelector('.cmdk-row-title').textContent === 'Глава 1. Введение');
+  assert.ok(chapterRow);
+  assert.ok(chapterRow.classList.contains('cmdk-row-child'));
+  assert.strictEqual(chapterRow.querySelector('.cmdk-row-hint').textContent, 'Книга → Глава');
+  const secondToggle = findBookRow().querySelector('.cmdk-book-toggle');
+  assert.strictEqual(secondToggle.getAttribute('aria-expanded'), 'true');
+  secondToggle.click();
+  assert.strictEqual(overlay.querySelector('.cmdk-subgroup-title'), null);
+  assert.ok(![...overlay.querySelectorAll('.cmdk-row-title')].some(el => el.textContent === 'Глава 1. Введение'));
+
+  // поиск автоматически показывает подходящие главы
+  cmdkType(document, document.getElementById('cmdk-input'), 'Функции');
+  assert.ok([...overlay.querySelectorAll('.cmdk-row-title')].some(el => el.textContent === 'Глава 2. Функции'));
+  app.closeCommandPalette();
+});
+
+test('cmdk: книги раскрываются и сворачиваются с клавиатуры (→/←)', () => {
+  const { app, document } = createApp();
+  app.saveBook({
+    id: 'b3', title: 'Книга для стрелок', format: 'txt', createdAt: Date.now(),
+    lang: '', langMode: 'read', hasPdf: false,
+    chapters: [
+      { id: 'c1', title: 'Первая глава', status: 'unread', sections: [] },
+      { id: 'c2', title: 'Вторая глава', status: 'unread', sections: [] }
+    ],
+    finalExam: null, chat: [], doneAt: null
+  });
+  app.openCommandPalette();
+  const overlay = document.getElementById('cmdk');
+  const input = document.getElementById('cmdk-input');
+  for (let i = 0; i < 100; i++) {
+    const sel = overlay.querySelector('.cmdk-row[aria-selected="true"] .cmdk-row-title');
+    if (sel && sel.textContent === 'Книга для стрелок') break;
+    cmdkKey(document, input, 'ArrowDown');
+  }
+  let sel = overlay.querySelector('.cmdk-row[aria-selected="true"] .cmdk-row-title');
+  assert.strictEqual(sel.textContent, 'Книга для стрелок');
+
+  const rightEv = cmdkKey(document, input, 'ArrowRight');
+  assert.ok(rightEv.defaultPrevented);
+  assert.ok(overlay.querySelector('.cmdk-subgroup-title'));
+  assert.ok([...overlay.querySelectorAll('.cmdk-row-title')].some(el => el.textContent === 'Первая глава'));
+
+  // → на раскрытой книге переводит к первой главе
+  cmdkKey(document, input, 'ArrowRight');
+  sel = overlay.querySelector('.cmdk-row[aria-selected="true"] .cmdk-row-title');
+  assert.strictEqual(sel.textContent, 'Первая глава');
+
+  // ← с главы сворачивает книгу и возвращает выбор на неё
+  const leftEv = cmdkKey(document, input, 'ArrowLeft');
+  assert.ok(leftEv.defaultPrevented);
+  assert.strictEqual(overlay.querySelector('.cmdk-subgroup-title'), null);
+  sel = overlay.querySelector('.cmdk-row[aria-selected="true"] .cmdk-row-title');
+  assert.strictEqual(sel.textContent, 'Книга для стрелок');
+  app.closeCommandPalette();
+});
+
+test('cmdk: переключение темы через палитру применяет внешний вид', () => {
+  const { app, document, window, sandbox } = createApp();
+  sandbox.navigate = () => {};
+  app.openCommandPalette();
+  let input = document.getElementById('cmdk-input');
+  cmdkType(document, input, 'Светлая тема');
+  cmdkKey(document, input, 'Enter');
+  assert.strictEqual(window.localStorage.getItem('ui_theme'), 'light');
+  assert.strictEqual(document.documentElement.dataset.theme, 'light');
+
+  app.openCommandPalette();
+  input = document.getElementById('cmdk-input');
+  cmdkType(document, input, 'Системная тема');
+  cmdkKey(document, input, 'Enter');
+  assert.strictEqual(window.localStorage.getItem('ui_theme'), 'system');
+  assert.strictEqual(document.documentElement.dataset.theme, undefined);
+});
+/* ============ Горячие клавиши ============ */
+function hkKey(document, target, key, opts = {}) {
+  const ev = new document.defaultView.KeyboardEvent('keydown', {
+    key, code: opts.code || '', ctrlKey: !!opts.ctrlKey, metaKey: !!opts.metaKey,
+    altKey: !!opts.altKey, shiftKey: !!opts.shiftKey, bubbles: true, cancelable: true
+  });
+  target.dispatchEvent(ev);
+  return ev;
+}
+
+function hkTick() {
+  return new Promise(r => setImmediate(r));
+}
+
+test('горячие клавиши: дефолтные комбинации соответствуют таблице', () => {
+  const { app } = createApp();
+  const bindings = app.getBindings();
+  assert.strictEqual(bindings['nav:cmdk'], 'Ctrl+k');
+  const sections = ['dashboard', 'practice', 'projects', 'books', 'mistakes', 'profile', 'settings', 'calendar'];
+  sections.forEach((_, i) => assert.strictEqual(bindings['nav:section:' + (i + 1)], 'Ctrl+' + (i + 1)));
+  assert.strictEqual(bindings['nav:back'], 'Alt+ArrowLeft');
+  assert.strictEqual(bindings['nav:forward'], 'Alt+ArrowRight');
+  assert.strictEqual(bindings['nav:sidebar'], 'Ctrl+b');
+  assert.strictEqual(bindings['nav:help'], 'Ctrl+/');
+  assert.strictEqual(bindings['chat:send'], 'Ctrl+Enter');
+  assert.strictEqual(bindings['chat:newline'], 'Shift+Enter');
+  assert.strictEqual(bindings['chat:cancel'], 'Escape');
+  assert.strictEqual(bindings['chat:focus'], 'Alt+c');
+  assert.strictEqual(bindings['pomodoro.toggle'], 'Ctrl+Shift+p');
+  assert.strictEqual(bindings['pomodoro.focus'], 'Ctrl+Shift+o');
+  assert.strictEqual(bindings['pomodoro.skip'], '');
+  assert.strictEqual(app.comboLabel('Alt+ArrowLeft'), 'Alt+←');
+  assert.strictEqual(app.comboLabel('Ctrl+b'), 'Ctrl+B');
+
+  const help = app.getHotkeyHelp();
+  assert.deepStrictEqual([...help.map(s => s.name)], ['Навигация', 'Чат', 'Фокус']);
+  assert.ok(help[0].items.some(i => i.id === 'nav:cmdk' && i.reserved));
+  assert.deepStrictEqual([...help[1].items.map(i => i.id)], ['chat:send', 'chat:newline', 'chat:cancel', 'chat:focus']);
+  assert.deepStrictEqual([...help[2].items.map(i => i.id)], ['pomodoro.toggle', 'pomodoro.focus', 'pomodoro.skip']);
+});
+
+test('горячие клавиши: Ctrl+1…7 переключают разделы', () => {
+  const { app, document, sandbox } = createApp();
+  const calls = [];
+  sandbox.navigate = (...args) => calls.push(args);
+  const expected = [['dashboard'], ['practice'], ['projects'], ['books'], ['mistakes'], ['profile'], ['settings']];
+  expected.forEach((args, i) => {
+    const ev = hkKey(document, document.body, String(i + 1), { ctrlKey: true, code: 'Digit' + (i + 1) });
+    assert.ok(ev.defaultPrevented, 'комбинация Ctrl+' + (i + 1) + ' обработана');
+  });
+  assert.deepStrictEqual(calls, expected);
+});
+
+test('горячие клавиши: Alt+←/→ листают историю navigate() и обрезают ветку', () => {
+  const { app, document } = createApp();
+  app.navigate('practice');
+  app.navigate('projects');
+  assert.ok(document.getElementById('view-projects').classList.contains('active'));
+
+  hkKey(document, document.body, 'ArrowLeft', { altKey: true });
+  assert.ok(document.getElementById('view-practice').classList.contains('active'));
+  hkKey(document, document.body, 'ArrowLeft', { altKey: true });
+  assert.ok(document.getElementById('view-dashboard').classList.contains('active'));
+  hkKey(document, document.body, 'ArrowLeft', { altKey: true });
+  assert.ok(document.getElementById('view-dashboard').classList.contains('active'), 'раньше начала истории не уходим');
+
+  hkKey(document, document.body, 'ArrowRight', { altKey: true });
+  assert.ok(document.getElementById('view-practice').classList.contains('active'));
+
+  app.navigate('books');
+  hkKey(document, document.body, 'ArrowRight', { altKey: true });
+  assert.ok(document.getElementById('view-books').classList.contains('active'), 'ветка вперёд обрезана');
+});
+
+test('горячие клавиши: Ctrl+B сворачивает сайдбар и запоминает состояние', () => {
+  const { app, document, window } = createApp();
+  const appEl = document.getElementById('app');
+  assert.ok(!appEl.classList.contains('sidebar-collapsed'));
+
+  const ev = hkKey(document, document.body, 'b', { ctrlKey: true, code: 'KeyB' });
+  assert.ok(ev.defaultPrevented);
+  assert.ok(appEl.classList.contains('sidebar-collapsed'));
+  assert.strictEqual(window.localStorage.getItem('ui_sidebar_collapsed'), '1');
+  assert.ok(!document.getElementById('sidebar-toggle').classList.contains('hidden'));
+
+  hkKey(document, document.body, 'b', { ctrlKey: true, code: 'KeyB' });
+  assert.ok(!appEl.classList.contains('sidebar-collapsed'));
+  assert.strictEqual(window.localStorage.getItem('ui_sidebar_collapsed'), '0');
+});
+
+test('горячие клавиши: Ctrl+/ открывает окно со списком, Esc и повторное нажатие закрывают', () => {
+  const { app, document } = createApp();
+  const openEv = hkKey(document, document.body, '/', { ctrlKey: true, code: 'Slash' });
+  assert.ok(openEv.defaultPrevented);
+  const help = document.getElementById('hotkeys-help');
+  assert.ok(help);
+  assert.strictEqual(help.getAttribute('role'), 'dialog');
+  assert.deepStrictEqual([...help.querySelectorAll('.hotkey-help-title')].map(x => x.textContent), ['Навигация', 'Чат', 'Фокус']);
+  assert.match(help.textContent, /Ctrl\+1/);
+  assert.match(help.textContent, /Ctrl\+Enter/);
+
+  const escEv = hkKey(document, document.body, 'Escape');
+  assert.ok(escEv.defaultPrevented);
+  assert.ok(!document.getElementById('hotkeys-help'));
+
+  hkKey(document, document.body, '/', { ctrlKey: true, code: 'Slash' });
+  assert.ok(document.getElementById('hotkeys-help'));
+  hkKey(document, document.body, '/', { ctrlKey: true, code: 'Slash' });
+  assert.ok(!document.getElementById('hotkeys-help'));
+});
+
+test('горячие клавиши: навигационные комбинации не срабатывают при вводе', () => {
+  const { app, document, sandbox } = createApp();
+  const calls = [];
+  sandbox.navigate = (...args) => calls.push(args);
+  const targets = [];
+  const input = document.createElement('input');
+  const textarea = document.createElement('textarea');
+  const select = document.createElement('select');
+  const editable = document.createElement('div');
+  editable.setAttribute('contenteditable', 'true');
+  for (const node of [input, textarea, select, editable]) {
+    document.body.appendChild(node);
+    targets.push(node);
+  }
+  for (const node of targets) {
+    const ev = hkKey(document, node, '1', { ctrlKey: true, code: 'Digit1' });
+    assert.strictEqual(ev.defaultPrevented, false);
+  }
+  const backEv = hkKey(document, input, 'ArrowLeft', { altKey: true });
+  assert.strictEqual(backEv.defaultPrevented, false);
+  assert.deepStrictEqual(calls, []);
+});
+
+test('горячие клавиши: при открытой палитре и модалке навигация не выполняется', () => {
+  const { app, document, sandbox } = createApp();
+  const calls = [];
+  sandbox.navigate = (...args) => calls.push(args);
+
+  app.openCommandPalette();
+  const paletteEv = hkKey(document, document.body, '2', { ctrlKey: true });
+  assert.strictEqual(paletteEv.defaultPrevented, false);
+  assert.deepStrictEqual(calls, []);
+  hkKey(document, document.activeElement, 'Escape');
+  assert.ok(!document.getElementById('cmdk'));
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  document.body.appendChild(overlay);
+  const modalEv = hkKey(document, document.body, '3', { ctrlKey: true });
+  assert.strictEqual(modalEv.defaultPrevented, false);
+  assert.deepStrictEqual(calls, []);
+  const escEv = hkKey(document, document.body, 'Escape');
+  assert.ok(escEv.defaultPrevented);
+  assert.ok(!document.querySelector('.modal-overlay'));
+});
+
+test('горячие клавиши: на macOS используется metaKey', () => {
+  const { app, document, sandbox } = createApp();
+  sandbox.hotkeyIsMac = () => true;
+  const calls = [];
+  sandbox.navigate = (...args) => calls.push(args);
+  const metaEv = hkKey(document, document.body, '3', { metaKey: true });
+  assert.ok(metaEv.defaultPrevented);
+  assert.deepStrictEqual(calls, [['projects']]);
+  const ctrlEv = hkKey(document, document.body, '3', { ctrlKey: true });
+  assert.strictEqual(ctrlEv.defaultPrevented, false);
+  assert.strictEqual(calls.length, 1);
+});
+
+test('чат: getActiveChat берёт видимое поле и игнорирует поля в неактивных вьюхах', () => {
+  const { app, document } = createApp();
+  const d = makeDiscipline(app, 1);
+  app.navigate('discipline', d.id, 'chat');
+  const discInput = document.querySelector('[data-chat-input]');
+  assert.ok(discInput);
+  assert.ok(discInput.closest('.chat-input-row').querySelector('[data-chat-send]'));
+
+  const stray = document.createElement('input');
+  stray.setAttribute('data-chat-input', '');
+  document.getElementById('view-projects').appendChild(stray);
+  const chat = app.getActiveChat();
+  assert.strictEqual(chat.input, discInput);
+  assert.ok(chat.button);
+});
+
+test('чат: Ctrl+Enter отправляет сообщение в чате дисциплины и не дублирует Enter', async () => {
+  const { app, document } = createApp(aiResponse('Ответ тьютора'));
+  const d = makeDiscipline(app, 1);
+  app.navigate('discipline', d.id, 'chat');
+  const input = document.querySelector('[data-chat-input]');
+  input.value = 'Как учить?';
+  const ev = hkKey(document, input, 'Enter', { ctrlKey: true });
+  assert.ok(ev.defaultPrevented);
+  await hkTick();
+  const saved = app.getDiscipline(d.id);
+  assert.deepStrictEqual(saved.chat.map(m => m.role), ['user', 'assistant']);
+  assert.strictEqual(saved.chat[0].content, 'Как учить?');
+  assert.strictEqual(saved.chat[1].content, 'Ответ тьютора');
+  assert.strictEqual(input.value, '');
+});
+
+test('чат: Shift+Enter не отправляет, обычный Enter отправляет как раньше', async () => {
+  const { app, document } = createApp(aiResponse('Ок'));
+  const d = makeDiscipline(app, 1);
+  app.navigate('discipline', d.id, 'chat');
+  const input = document.querySelector('[data-chat-input]');
+  input.value = 'Строка';
+  hkKey(document, input, 'Enter', { shiftKey: true });
+  await hkTick();
+  assert.strictEqual(app.getDiscipline(d.id).chat.length, 0);
+  assert.strictEqual(input.value, 'Строка');
+
+  hkKey(document, input, 'Enter');
+  await hkTick();
+  assert.strictEqual(app.getDiscipline(d.id).chat.length, 2);
+});
+
+test('чат: Alt+C переводит фокус в поле активного чата', () => {
+  const { app, document } = createApp();
+  const d = makeDiscipline(app, 1);
+  app.navigate('discipline', d.id, 'chat');
+  const input = document.querySelector('[data-chat-input]');
+  input.blur();
+  const ev = hkKey(document, document.body, 'c', { altKey: true, code: 'KeyC' });
+  assert.ok(ev.defaultPrevented);
+  assert.strictEqual(document.activeElement, input);
+});
+
+test('чат: Ctrl+Enter отправляет в чате проекта и книги', async () => {
+  const { app, document, window } = createApp(aiResponse('Ответ'));
+  window.localStorage.setItem('projects', JSON.stringify([
+    { id: 'p1', name: 'Проект', desc: 'описание', steps: [], chat: [], mentorMode: false, done: false }
+  ]));
+  app.navigate('project', null, null, null, null, 'p1');
+  const pjInput = document.querySelector('[data-chat-input]');
+  assert.ok(pjInput);
+  pjInput.value = 'Вопрос по проекту';
+  hkKey(document, pjInput, 'Enter', { ctrlKey: true });
+  await hkTick();
+  const project = JSON.parse(window.localStorage.getItem('projects'))[0];
+  assert.deepStrictEqual(project.chat.map(m => m.role), ['user', 'assistant']);
+
+  app.saveBook({
+    id: 'b1', title: 'Книга', format: 'txt', createdAt: Date.now(), lang: '',
+    chapters: [{ id: 'ch1', title: 'Глава', status: 'unread', sections: [] }],
+    finalExam: null, chat: [], doneAt: null
+  });
+  app.navigate('book', null, null, 'b1', 'ch1');
+  await hkTick();
+  await hkTick();
+  const bookInput = document.querySelector('#view-book [data-chat-input]');
+  assert.ok(bookInput);
+  bookInput.value = 'Вопрос по книге';
+  hkKey(document, bookInput, 'Enter', { ctrlKey: true });
+  await hkTick();
+  const book = app.getBook('b1');
+  assert.deepStrictEqual(book.chat.map(m => m.role), ['user', 'assistant']);
+});
+
+test('чат: Esc отменяет генерацию, закрывает панель выделения и модальные окна', async () => {
+  let aborted = false;
+  const { app, document } = createApp((url, opts) => new Promise((resolve, reject) => {
+    if (opts && opts.signal) {
+      opts.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('aborted'));
+      });
+    }
+  }));
+  const d = makeDiscipline(app, 1);
+  app.navigate('discipline', d.id, 'chat');
+  const input = document.querySelector('[data-chat-input]');
+  input.value = 'Долгий вопрос';
+  document.querySelector('[data-chat-send]').click();
+  await hkTick();
+  const escEv = hkKey(document, document.body, 'Escape');
+  assert.ok(escEv.defaultPrevented);
+  assert.ok(aborted, 'AbortController прервал запрос');
+
+  // панель выделения
+  const panel = document.createElement('div');
+  panel.className = 'explain-panel';
+  document.body.appendChild(panel);
+  const bar = document.createElement('div');
+  bar.className = 'explain-btn';
+  document.body.appendChild(bar);
+  hkKey(document, document.body, 'Escape');
+  assert.ok(!document.querySelector('.explain-panel'));
+  assert.ok(bar.classList.contains('hidden'));
+});
+
+test('горячие клавиши: Esc без активных слоёв и генерации ничего не перехватывает', () => {
+  const { app, document } = createApp();
+  const ev = hkKey(document, document.body, 'Escape');
+  assert.strictEqual(ev.defaultPrevented, false);
+});
+
+test('настройки: переопределение применяется сразу, сохраняется и отображается', () => {
+  const { app, document, window, sandbox } = createApp();
+  const calls = [];
+  sandbox.navigate = (...args) => calls.push(args);
+  const result = app.setBinding('nav:section:2', 'Ctrl+Shift+J');
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.combo, 'Ctrl+Shift+j');
+  assert.strictEqual(JSON.parse(window.localStorage.getItem('hotkeys'))['nav:section:2'], 'Ctrl+Shift+j');
+
+  hkKey(document, document.body, '2', { ctrlKey: true });
+  assert.deepStrictEqual(calls, [], 'старая комбинация больше не срабатывает');
+  const ev = hkKey(document, document.body, 'j', { ctrlKey: true, shiftKey: true, code: 'KeyJ' });
+  assert.ok(ev.defaultPrevented);
+  assert.deepStrictEqual(calls, [['practice']]);
+
+  app.navigate('settings');
+  const row = document.querySelector('[data-action="nav:section:2"]');
+  assert.ok(row);
+  assert.match(row.textContent, /Ctrl\+Shift\+J/);
+});
+
+test('настройки: конфликт блокирует сохранение, явная замена переназначает', () => {
+  const { app, window } = createApp();
+  const conflict = app.setBinding('nav:section:2', 'Ctrl+1');
+  assert.strictEqual(conflict.ok, false);
+  assert.strictEqual(conflict.reason, 'conflict');
+  assert.strictEqual(conflict.conflictId, 'nav:section:1');
+  assert.strictEqual(window.localStorage.getItem('hotkeys'), null);
+
+  const replaced = app.setBinding('nav:section:2', 'Ctrl+1', { replace: true });
+  assert.strictEqual(replaced.ok, true);
+  assert.strictEqual(replaced.replaced, 'nav:section:1');
+  const bindings = app.getBindings();
+  assert.strictEqual(bindings['nav:section:2'], 'Ctrl+1');
+  assert.strictEqual(bindings['nav:section:1'], '');
+});
+
+test('настройки: валидация — модификатор, зарезервированные комбинации и действия', () => {
+  const { app } = createApp();
+  assert.strictEqual(app.validateHotkeyCombo('nav:sidebar', 'b').reason, 'modifier');
+  assert.strictEqual(app.validateHotkeyCombo('nav:sidebar', '').reason, 'invalid');
+  assert.strictEqual(app.validateHotkeyCombo('nav:sidebar', 'Escape').reason, 'reserved');
+  assert.strictEqual(app.validateHotkeyCombo('nav:sidebar', 'Shift+Enter').reason, 'reserved');
+  assert.strictEqual(app.validateHotkeyCombo('nav:sidebar', 'Ctrl+K').reason, 'reserved');
+  assert.strictEqual(app.validateHotkeyCombo('nav:cmdk', 'Ctrl+Shift+K').reason, 'reserved');
+  assert.strictEqual(app.validateHotkeyCombo('chat:cancel', 'Ctrl+Shift+X').reason, 'reserved');
+  assert.strictEqual(app.validateHotkeyCombo('nav:sidebar', 'Ctrl+Shift+B').ok, true);
+  assert.strictEqual(app.setBinding('nav:cmdk', 'Ctrl+Shift+K').ok, false);
+});
+
+test('настройки: сброс к дефолтам и устойчивость к битому localStorage', () => {
+  const { app, window } = createApp();
+  app.setBinding('nav:section:2', 'Ctrl+Shift+J');
+  app.setBinding('nav:sidebar', 'Ctrl+Shift+B');
+  assert.ok(app.resetBinding('nav:sidebar'));
+  assert.strictEqual(app.getBindings()['nav:sidebar'], 'Ctrl+b');
+
+  app.resetBindings();
+  assert.strictEqual(window.localStorage.getItem('hotkeys'), null);
+  assert.strictEqual(app.getBindings()['nav:section:2'], 'Ctrl+2');
+
+  window.localStorage.setItem('hotkeys', '{битый json');
+  assert.strictEqual(app.getBindings()['nav:section:2'], 'Ctrl+2');
+
+  window.localStorage.setItem('hotkeys', JSON.stringify({
+    'nav:section:2': 'garbage',
+    'nav:section:3': 'Ctrl+Shift+Y',
+    unknown: 'Ctrl+9'
+  }));
+  const bindings = app.getBindings();
+  assert.strictEqual(bindings['nav:section:2'], 'Ctrl+2');
+  assert.strictEqual(bindings['nav:section:3'], 'Ctrl+Shift+y');
+  assert.ok(!('unknown' in bindings));
+});
+
+test('настройки: редактор комбинации перехватывает нажатие и сохраняет без перезапуска', () => {
+  const { app, document, window } = createApp();
+  app.navigate('settings');
+  const row = document.querySelector('[data-action="nav:sidebar"]');
+  row.querySelector('.hotkey-edit').click();
+  const modal = document.getElementById('hotkey-record-modal');
+  assert.ok(modal);
+
+  hkKey(document, document.body, 'k', { ctrlKey: true, shiftKey: true, code: 'KeyK' });
+  assert.match(modal.querySelector('.hotkey-capture').textContent, /Ctrl\+Shift\+K/);
+  const saveBtn = modal.querySelector('.hotkey-record-save');
+  assert.strictEqual(saveBtn.disabled, false);
+  saveBtn.click();
+
+  assert.ok(!document.getElementById('hotkey-record-modal'));
+  assert.strictEqual(app.getBindings()['nav:sidebar'], 'Ctrl+Shift+k');
+  assert.match(document.querySelector('[data-action="nav:sidebar"]').textContent, /Ctrl\+Shift\+K/);
+  assert.ok(window.localStorage.getItem('hotkeys'));
+});
+
+test('настройки: редактор показывает конфликт и предлагает замену', () => {
+  const { app, document } = createApp();
+  app.navigate('settings');
+  document.querySelector('[data-action="nav:section:2"] .hotkey-edit').click();
+  const modal = document.getElementById('hotkey-record-modal');
+  hkKey(document, document.body, '1', { ctrlKey: true, code: 'Digit1' });
+  const saveBtn = modal.querySelector('.hotkey-record-save');
+  const replaceBtn = modal.querySelector('.hotkey-record-replace');
+  assert.match(modal.querySelector('.hotkey-record-msg').textContent, /занята/i);
+  assert.strictEqual(saveBtn.disabled, true);
+  assert.ok(!replaceBtn.classList.contains('hidden'));
+
+  replaceBtn.click();
+  assert.ok(!document.getElementById('hotkey-record-modal'));
+  const bindings = app.getBindings();
+  assert.strictEqual(bindings['nav:section:2'], 'Ctrl+1');
+  assert.strictEqual(bindings['nav:section:1'], '');
+});
+
+test('настройки: кнопка «Сбросить всё к дефолтам» возвращает стандартные комбинации', () => {
+  const { app, document, window } = createApp();
+  app.setBinding('nav:section:2', 'Ctrl+Shift+J');
+  app.navigate('settings');
+  const resetBtn = document.getElementById('hotkeys-reset');
+  assert.ok(resetBtn);
+  resetBtn.click();
+  const confirm = document.querySelector('.modal-overlay .modal-yes');
+  assert.ok(confirm);
+  confirm.click();
+  assert.strictEqual(window.localStorage.getItem('hotkeys'), null);
+  assert.strictEqual(app.getBindings()['nav:section:2'], 'Ctrl+2');
+  assert.match(document.querySelector('[data-action="nav:section:2"]').textContent, /Ctrl\+2/);
+});
+
+test('бэкап: переопределения hotkeys экспортируются и импортируются, старый бэкап даёт дефолты', async () => {
+  const { app, blobs } = createApp();
+  app.setBinding('nav:section:2', 'Ctrl+Shift+J');
+  app.exportBackup();
+  const backup = JSON.parse(await blobs[blobs.length - 1].text());
+  assert.strictEqual(backup.hotkeys['nav:section:2'], 'Ctrl+Shift+j');
+
+  const fresh = createApp();
+  await fresh.app.importBackup(backup);
+  assert.strictEqual(fresh.app.getBindings()['nav:section:2'], 'Ctrl+Shift+j');
+
+  const legacy = JSON.parse(JSON.stringify(backup));
+  delete legacy.hotkeys;
+  const old = createApp();
+  await old.app.importBackup(legacy);
+  assert.strictEqual(old.app.getBindings()['nav:section:2'], 'Ctrl+2');
+});
+
+test('горячие клавиши: окно помощи и подсказки показывают пользовательские комбинации', () => {
+  const { app, document } = createApp();
+  app.setBinding('nav:sidebar', 'Ctrl+Shift+B');
+  app.setBinding('chat:send', 'Ctrl+Shift+Enter');
+  app.openHotkeyHelp();
+  const text = document.getElementById('hotkeys-help').textContent;
+  assert.match(text, /Ctrl\+Shift\+B/);
+  assert.match(text, /Ctrl\+Shift\+Enter/);
+  app.closeHotkeyHelp();
+
+  app.navigate('dashboard');
+  assert.strictEqual(document.getElementById('nav-dashboard').title, 'Сегодня (Ctrl+1)');
+  const d = makeDiscipline(app, 1);
+  app.navigate('discipline', d.id, 'chat');
+  assert.strictEqual(document.querySelector('[data-chat-send]').title, 'Отправить (Ctrl+Shift+Enter)');
 });

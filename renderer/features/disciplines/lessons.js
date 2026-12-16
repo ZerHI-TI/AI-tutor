@@ -41,6 +41,30 @@ function stepUnlocked(d, item, stepId) {
   return false;
 }
 
+function deleteFlashcard(discId, stageId, index) {
+  const d = getDiscipline(discId);
+  if (!d || !d.plan || !Array.isArray(d.plan.items)) return false;
+  const item = d.plan.items.find(it => it.id === stageId);
+  if (!item || !Array.isArray(item.cardsData)) return false;
+  const card = item.cardsData[index];
+  if (!card) return false;
+  if (typeof Undo !== 'undefined') {
+    let snapshot;
+    try { snapshot = JSON.parse(JSON.stringify(card)); } catch { snapshot = card; }
+    const front = truncateText(card.front, 60);
+    Undo.push({
+      kind: 'flashcard.delete',
+      label: `Флеш-карточка «${front}»`,
+      payload: { discId, stageId, card: snapshot, index }
+    });
+  }
+  item.cardsData.splice(index, 1);
+  const reviewed = item.cardsReviewed || [];
+  item.cardsReviewed = reviewed.filter(i => i < index).concat(reviewed.filter(i => i > index).map(i => i - 1));
+  saveDiscipline(d);
+  return true;
+}
+
 function renderStage(d, item, idx, today) {
   const overdue = item.status !== 'done' && today > item.dueDate;
   const locked = isStageLocked(d, item, today);
@@ -65,6 +89,11 @@ function renderStage(d, item, idx, today) {
     navigate('discipline', d.id, 'chat');
   });
   top.appendChild(askBtn);
+  const delStageBtn = el(`<button class="btn small danger" title="Удалить этап"><span class="icon" data-icon="trash"></span></button>`);
+  delStageBtn.addEventListener('click', () => {
+    showConfirmModal('Удалить этап?', `Этап «${item.title}» будет удалён из плана.`, () => deleteStage(d.id, item.id));
+  });
+  top.appendChild(delStageBtn);
 
   if (locked) {
     stage.appendChild(el(`<div class="stage-lock"><span class="icon" data-icon="lock"></span>Этап откроется ${fmtDate(unlockDate)}. Следующий блок станет доступен по расписанию, чтобы материал успел усвоиться.</div>`));
@@ -322,6 +351,16 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
           addJournal(d, `Повторены флешкарты по теме «<strong>${escapeHtml(item.title)}</strong>» (${item.cardsData.length} шт.)`, 'pass');
           refreshStageLater(d);
         }
+      }, {
+        onDelete: idx => {
+          const card = item.cardsData[idx];
+          if (!card) return;
+          showConfirmModal('Удалить карточку?', `Карточка «${truncateText(card.front, 60)}» будет удалена из набора.`, () => {
+            const index = item.cardsData.indexOf(card);
+            if (index < 0) return;
+            if (deleteFlashcard(d.id, item.id, index)) renderSet();
+          });
+        }
       });
       updateStatus();
 
@@ -471,4 +510,24 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
 // Перерисовать план через паузу, чтобы пользователь увидел результат теста
 function refreshStageLater(d) {
   setTimeout(() => { if (current.type === 'discipline' && current.tab === 'plan') renderDiscipline(); }, 1500);
+}
+
+if (typeof Undo !== 'undefined') {
+  Undo.registerHandler('flashcard.delete', payload => {
+    const p = payload || {};
+    const card = p.card;
+    if (!card || typeof card.front !== 'string') return false;
+    const d = getDiscipline(p.discId);
+    if (!d || !d.plan || !Array.isArray(d.plan.items)) return false;
+    const item = d.plan.items.find(it => it.id === p.stageId);
+    if (!item) return false;
+    if (!Array.isArray(item.cardsData)) item.cardsData = [];
+    if (item.cardsData.some(c => c && c.front === card.front && c.back === card.back)) return false;
+    let copy;
+    try { copy = JSON.parse(JSON.stringify(card)); } catch { copy = card; }
+    const idx = Math.max(0, Math.min(Number.isInteger(p.index) ? p.index : item.cardsData.length, item.cardsData.length));
+    item.cardsData.splice(idx, 0, copy);
+    saveDiscipline(d);
+    return true;
+  });
 }

@@ -52,6 +52,10 @@ function renderPlanTab(root, d) {
   const btnRow = el('<div class="controls" style="margin-top:14px"></div>');
   const exportBtn = el(`<button class="btn small"><span class="icon" data-icon="download"></span>Экспорт в Markdown</button>`);
   exportBtn.addEventListener('click', () => exportDiscipline(d));
+  const autoBtn = el(`<button class="btn small"><span class="icon" data-icon="calendar"></span>Авто-распределить</button>`);
+  autoBtn.addEventListener('click', () => {
+    if (typeof openAutoDistributeModal === 'function') openAutoDistributeModal(d.id);
+  });
   const rebuildBtn = el(`<button class="btn small danger"><span class="icon" data-icon="trash"></span>Удалить план</button>`);
   rebuildBtn.addEventListener('click', () => {
     showConfirmModal('Удалить план?', 'План и прогресс по нему будут удалены. Журнал сохранится.', () => {
@@ -62,6 +66,7 @@ function renderPlanTab(root, d) {
     });
   });
   btnRow.appendChild(exportBtn);
+  btnRow.appendChild(autoBtn);
   btnRow.appendChild(rebuildBtn);
   head.appendChild(btnRow);
   root.appendChild(head);
@@ -78,6 +83,42 @@ function renderJournalBlock(root, d) {
     block.appendChild(el(`<div class="journal-entry ${e.type || ''}"><strong>${e.date}</strong> — ${e.text}</div>`));
   }
   root.appendChild(block);
+}
+
+function recomputeStageUnlockChain(d) {
+  if (!d || !d.plan || !Array.isArray(d.plan.items)) return;
+  if (typeof recomputeUnlockChain === 'function') {
+    recomputeUnlockChain(d);
+    return;
+  }
+  const items = d.plan.items;
+  items.forEach((item, idx) => {
+    if (idx === 0) { item.unlockDate = 0; return; }
+    item.unlockDate = null;
+    item.unlockDate = stageUnlockDate(d, item);
+  });
+}
+
+function deleteStage(discId, stageId) {
+  const d = getDiscipline(discId);
+  if (!d || !d.plan || !Array.isArray(d.plan.items)) return false;
+  const index = d.plan.items.findIndex(it => it.id === stageId);
+  if (index < 0) return false;
+  const item = d.plan.items[index];
+  if (typeof Undo !== 'undefined') {
+    let snapshot;
+    try { snapshot = JSON.parse(JSON.stringify(item)); } catch { snapshot = item; }
+    Undo.push({
+      kind: 'stage.delete',
+      label: `Этап «${item.title}»`,
+      payload: { discId, stage: snapshot, index }
+    });
+  }
+  d.plan.items.splice(index, 1);
+  recomputeStageUnlockChain(d);
+  saveDiscipline(d);
+  renderDiscipline();
+  return true;
 }
 
 async function generatePlan(d, form) {
@@ -134,4 +175,22 @@ async function generatePlan(d, form) {
     showError(document.getElementById('view-discipline'), e);
   }
   hideLoader();
+}
+
+if (typeof Undo !== 'undefined') {
+  Undo.registerHandler('stage.delete', payload => {
+    const p = payload || {};
+    const stage = p.stage;
+    if (!stage || !stage.id) return false;
+    const d = getDiscipline(p.discId);
+    if (!d || !d.plan || !Array.isArray(d.plan.items)) return false;
+    if (d.plan.items.some(it => it.id === stage.id)) return false;
+    let copy;
+    try { copy = JSON.parse(JSON.stringify(stage)); } catch { copy = stage; }
+    const idx = Math.max(0, Math.min(Number.isInteger(p.index) ? p.index : d.plan.items.length, d.plan.items.length));
+    d.plan.items.splice(idx, 0, copy);
+    recomputeStageUnlockChain(d);
+    saveDiscipline(d);
+    return true;
+  });
 }

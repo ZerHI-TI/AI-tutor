@@ -26,6 +26,11 @@ async function exportBackup() {
     projects: store_projects.list,
     topicMastery: store_mastery.topics,
     mistakeJournal: store_mistakes.entries,
+    hotkeys: getHotkeyOverrides(),
+    pomodoroSessions: getPomodoroSessions(),
+    pomodoroSettings: getPomodoroSettings(),
+    pomodoroState: pomodoroGetState(),
+    calendarSettings: getCalendarSettings(),
     api: { baseUrl: settings.baseUrl, model: settings.model, roles } // ключ API не экспортируется
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -40,28 +45,41 @@ async function importBackup(data) {
   if (!data || !Array.isArray(data.disciplines)) {
     throw new Error('Файл не похож на бэкап AI-тьютора (нет массива disciplines).');
   }
+  const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
   store.disciplines = data.disciplines;
-  if (data.activity && typeof data.activity === 'object') store.activity = data.activity;
-  if (data.profile && typeof data.profile === 'object') saveProfile(data.profile);
-  if (data.achievements && typeof data.achievements === 'object') saveAch(data.achievements);
+  if (isPlainObject(data.activity)) store.activity = data.activity;
+  if (isPlainObject(data.profile)) saveProfile(data.profile);
+  if (isPlainObject(data.achievements)) saveAch(data.achievements);
   if (Array.isArray(data.books)) {
     store_books.list = data.books;
-    if (data.bookTexts && typeof data.bookTexts === 'object') {
+    if (isPlainObject(data.bookTexts)) {
       for (const [id, t] of Object.entries(data.bookTexts)) {
         try { await bookTextStore.set('book_' + id, t); } catch { /* пропускаем */ }
       }
     }
   }
-  if (data.practiceSessions) store_practice.sessions = data.practiceSessions;
-  if (data.projects) store_projects.list = data.projects;
+  if (Array.isArray(data.practiceSessions)) store_practice.sessions = data.practiceSessions;
+  if (Array.isArray(data.projects)) store_projects.list = data.projects;
   if (Array.isArray(data.langDict)) store_lang.entries = data.langDict;
-  if (data.topicMastery && typeof data.topicMastery === 'object') store_mastery.topics = data.topicMastery;
+  if (isPlainObject(data.topicMastery)) store_mastery.topics = data.topicMastery;
   if (Array.isArray(data.mistakeJournal)) store_mistakes.entries = data.mistakeJournal;
-  if (data.api && typeof data.api === 'object') {
+  if (isPlainObject(data.hotkeys)) {
+    try { safeSet('hotkeys', JSON.stringify(data.hotkeys)); } catch { /* пропускаем */ }
+    if (typeof applyHotkeyTitles === 'function') applyHotkeyTitles();
+  }
+  if (isPlainObject(data.api)) {
     if (data.api.baseUrl) localStorage.setItem('api_baseurl', String(data.api.baseUrl));
     if (data.api.model) localStorage.setItem('api_model', String(data.api.model));
-    if (data.api.roles && typeof data.api.roles === 'object') {
+    if (isPlainObject(data.api.roles)) {
       localStorage.setItem('api_roles', JSON.stringify(data.api.roles));
     }
+  }
+  if (typeof applyPomodoroImport === 'function') applyPomodoroImport(data);
+  if (isPlainObject(data.calendarSettings) && typeof setCalendarSettings === 'function') {
+    setCalendarSettings(data.calendarSettings);
+  }
+  if (typeof Undo !== 'undefined') {
+    Undo.clear();
+    Undo.purgePendingTexts();
   }
 }

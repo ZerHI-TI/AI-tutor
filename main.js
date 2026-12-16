@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, Notification } = require('electron');
 const path = require('path');
 const { execFile } = require('child_process');
+const { createNotificationEngine, gitPullUpdated } = require('./main-core');
 
 // Одна копия приложения: повторный запуск просто показывает уже открытое окно.
 // Без этого вторая копия не может получить доступ к кешу/профилю и стартует
@@ -94,8 +95,7 @@ ipcMain.handle('app:update', async () => {
   let output = '';
   try { output = await runGit(['pull', '--ff-only']); }
   catch (e) { return { ok: false, error: e.message, output }; }
-  const updated = !/Already up to date/i.test(output)
-    && /files? changed|\d+ insertions|Updating/i.test(output);
+  const updated = gitPullUpdated(output);
   if (updated) {
     setTimeout(() => { app.relaunch(); app.exit(0); }, 1500);
   }
@@ -103,110 +103,25 @@ ipcMain.handle('app:update', async () => {
 });
 
 /* ================= Система уведомлений (main) ================= */
-let notifyConfig = {
-  enabled: true,
-  quietFrom: '22:00',
-  quietTo: '08:00',
-  quietWeekend: false,
-  triggers: {},
-  cooldownMinutes: 60
-};
-const notifyDedup = new Map();
-let digestTimer = null;
-const digestQueue = [];
-
-function parseTime(hhmm) {
-  const [h = 0, m = 0] = String(hhmm).split(':').map(Number);
-  return h * 60 + m;
-}
-
-function isQuietNow(now) {
-  if (!notifyConfig.enabled) return false;
-  if (notifyConfig.quietWeekend) {
-    const day = now.getDay();
-    if (day === 0 || day === 6) return true;
-  }
-  const cur = now.getHours() * 60 + now.getMinutes();
-  const start = parseTime(notifyConfig.quietFrom);
-  const end = parseTime(notifyConfig.quietTo);
-  if (start < end) return cur >= start && cur < end;
-  return cur >= start || cur < end;
-}
-
-function nextQuietEnd(now) {
-  const [h = 0, m = 0] = String(notifyConfig.quietTo).split(':').map(Number);
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0, 0);
-  if (end <= now) end.setDate(end.getDate() + 1);
-  return end;
-}
-
-function canShowDedup(tag) {
-  const last = notifyDedup.get(tag);
-  if (!last) return true;
-  const cooldown = (notifyConfig.cooldownMinutes || 60) * 60 * 1000;
-  return Date.now() - last >= cooldown;
-}
-
 function showNativeNotification({ title, body, silent = false }) {
   const n = new Notification({ title: String(title || ''), body: String(body || ''), silent: !!silent });
   n.show();
 }
 
-function flushDigest() {
-  if (!digestQueue.length) return;
-  const titles = new Set();
-  const bodies = [];
-  for (const item of digestQueue) {
-    if (!titles.has(item.title)) {
-      titles.add(item.title);
-      bodies.push(item.body);
-    }
-  }
-  showNativeNotification({
-    title: `Уведомления AI-тьютора (${digestQueue.length})`,
-    body: bodies.join('; ').slice(0, 160) || 'Есть новые напоминания',
-    silent: true
-  });
-  digestQueue.length = 0;
-  digestTimer = null;
-}
-
-function scheduleDigestFlush() {
-  if (digestTimer) clearTimeout(digestTimer);
-  if (!digestQueue.length) return;
-  const delay = nextQuietEnd(new Date()) - Date.now();
-  digestTimer = setTimeout(flushDigest, Math.max(0, delay));
-}
-
-function showNotif(opts) {
-  if (!notifyConfig.enabled) return;
-  const { tag, urgent } = opts || {};
-  if (!tag || !canShowDedup(tag)) return;
-  const quiet = isQuietNow(new Date());
-  if (quiet && !urgent) {
-    digestQueue.push({ title: opts.title, body: opts.body });
-    scheduleDigestFlush();
-    notifyDedup.set(tag, Date.now());
-    return;
-  }
-  showNativeNotification(opts);
-  notifyDedup.set(tag, Date.now());
-}
+const notificationEngine = createNotificationEngine({
+  showNotification: showNativeNotification
+});
 
 ipcMain.handle('notify:setConfig', (_e, cfg) => {
-  if (cfg && typeof cfg === 'object') {
-    notifyConfig = { ...notifyConfig, ...cfg };
-  }
+  notificationEngine.setConfig(cfg);
 });
 
 ipcMain.handle('notify:show', (_e, opts) => {
-  showNotif(opts);
+  notificationEngine.showNotif(opts);
 });
 
 ipcMain.handle('notify:cancelAll', () => {
-  if (digestTimer) clearTimeout(digestTimer);
-  digestTimer = null;
-  digestQueue.length = 0;
+  notificationEngine.cancelAll();
 });
 
 ipcMain.handle('notify:permission', async () => {

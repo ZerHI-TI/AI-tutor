@@ -97,6 +97,12 @@ function renderLangTab(root, book) {
       </div>`);
       row.querySelector('.lang-del').addEventListener('click', () => {
         showConfirmModal('Удалить запись?', `«${e.term}» будет удалено из словаря.`, () => {
+          const index = store_lang.entries.findIndex(x => x.id === e.id);
+          if (typeof Undo !== 'undefined') {
+            let entry;
+            try { entry = JSON.parse(JSON.stringify(e)); } catch { entry = e; }
+            Undo.push({ kind: 'langCard.delete', label: `Карточка «${e.term}»`, payload: { term: e.term, entry, index } });
+          }
           removeLangEntry(e.id);
           renderBook();
         });

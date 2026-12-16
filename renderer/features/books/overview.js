@@ -13,7 +13,7 @@ function renderBook() {
   back.addEventListener('click', () => navigate('books'));
   root.appendChild(back);
 
-  root.appendChild(el(`<h1><span class="icon" data-icon="book"></span>${escapeHtml(book.title)}</h1>`));
+  root.appendChild(el(`<h1><span class="icon" data-icon="book"></span>${escapeHtml(cleanBookTitle(book.title) || book.title)}</h1>`));
 
   const done = book.chapters.filter(c => c.status === 'done').length;
   const pct = book.chapters.length ? Math.round(done / book.chapters.length * 100) : 0;
@@ -133,8 +133,8 @@ function renderBook() {
   const dangerRow = el('<div class="controls" style="margin-top:20px"></div>');
   const delBtn = el('<button class="btn danger small"><span class="icon" data-icon="trash"></span>Удалить книгу</button>');
   delBtn.addEventListener('click', () => {
-    showConfirmModal('Удалить книгу?', `«${book.title}» будет удалена вместе с текстом и прогрессом безвозвратно.`, () => {
-      deleteBook(book.id);
+    showConfirmModal('Удалить книгу?', `«${book.title}» будет удалена вместе с текстом и прогрессом безвозвратно.`, async () => {
+      await deleteBookSoft(book.id);
       navigate('books');
     });
   });

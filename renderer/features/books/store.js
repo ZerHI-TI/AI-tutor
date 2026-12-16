@@ -15,6 +15,23 @@ function textForAI(s) {
   return String(s || '').replace(/!\[[^\]]*\]\(data:[^)]+\)/g, '[рисунок]');
 }
 
+// Читаемое название книги из имени файла: без пути, расширения, префиксов нумерации и копий
+function cleanBookTitle(raw) {
+  const original = String(raw == null ? '' : raw).trim();
+  if (!original) return '';
+  let s = original.replace(/^.*[\\/]/, '');
+  s = s.replace(/\.(?:pdf|epub|txt|md|markdown|djvu|fb2|rtf|docx?|odt|mobi|azw3?)$/i, '');
+  s = s.replace(/\s*\(\d+\)\s*$/, '');
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(/^\s*(?:\[\s*\d{1,4}\s*\]|\(\s*\d{1,4}\s*\)|\d{1,4}\s*[._\-\u2013\u2014)\]]|[#№]\s*\d{1,4})\s*[._\-\u2013\u2014:)\]]*\s*/, '');
+  } while (s !== prev && s.trim());
+  s = s.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^[\s._\-\u2013\u2014]+|[\s._\-\u2013\u2014]+$/g, '').trim();
+  return s || original;
+}
+
 const store_books = {
   get list() { try { return JSON.parse(localStorage.getItem('books')) || []; } catch { return []; } },
   set list(v) { safeSet('books', JSON.stringify(v)); }
@@ -72,6 +89,23 @@ const bookTextStore = {
       tx.oncomplete = () => res();
       tx.onerror = () => res();
     });
+  },
+  async all() {
+    const db = await this._open();
+    if (!db) return [...this._mem.entries()].map(([key, value]) => ({ key, value }));
+    return new Promise((res, rej) => {
+      const tx = db.transaction('texts', 'readonly');
+      const os = tx.objectStore('texts');
+      const keysReq = os.getAllKeys();
+      const valsReq = os.getAll();
+      let keys = null, vals = null;
+      const done = () => {
+        if (keys && vals) res(keys.map((key, i) => ({ key, value: vals[i] })));
+      };
+      keysReq.onsuccess = () => { keys = keysReq.result || []; done(); };
+      valsReq.onsuccess = () => { vals = valsReq.result || []; done(); };
+      tx.onerror = () => rej(tx.error);
+    });
   }
 };
 
@@ -79,4 +113,53 @@ function deleteBook(id) {
   store_books.list = store_books.list.filter(b => b.id !== id);
   bookTextStore.del('book_' + id);
   bookTextStore.del('pdf_' + id);
+}
+
+async function deleteBookSoft(id) {
+  const list = store_books.list;
+  const index = list.findIndex(b => b.id === id);
+  if (index < 0) return null;
+  const book = list[index];
+  let snapshot;
+  try { snapshot = JSON.parse(JSON.stringify(book)); } catch { snapshot = book; }
+  try {
+    const rec = await bookTextStore.get('book_' + id);
+    if (rec && typeof rec === 'object' && !Array.isArray(rec)) {
+      await bookTextStore.set('book_' + id, { ...rec, deletedAt: Date.now() });
+    }
+  } catch (e) {
+    appLog('idb_error', 'мягкое удаление текста книги: ' + e.message);
+  }
+  store_books.list = store_books.list.filter(b => b.id !== id);
+  if (typeof Undo === 'undefined') return null;
+  return Undo.push({
+    kind: 'book.delete',
+    label: `Книга «${cleanBookTitle(book.title) || book.title || 'Без названия'}»`,
+    payload: { book: snapshot, index, langMode: book.langMode || null }
+  });
+}
+
+if (typeof Undo !== 'undefined') {
+  Undo.registerHandler('book.delete', async payload => {
+    const p = payload || {};
+    const book = p.book;
+    if (!book || !book.id) return false;
+    if (store_books.list.some(b => b.id === book.id)) return false;
+    const key = 'book_' + book.id;
+    const rec = await bookTextStore.get(key);
+    if (rec === undefined || rec === null) throw new Error('текст книги уже удалён');
+    if (rec && typeof rec === 'object' && !Array.isArray(rec) && rec.deletedAt != null) {
+      const cleared = { ...rec };
+      delete cleared.deletedAt;
+      await bookTextStore.set(key, cleared);
+    }
+    const list = store_books.list;
+    if (list.some(b => b.id === book.id)) return false;
+    let snapshot;
+    try { snapshot = JSON.parse(JSON.stringify(book)); } catch { snapshot = book; }
+    const idx = Math.max(0, Math.min(Number.isInteger(p.index) ? p.index : list.length, list.length));
+    list.splice(idx, 0, snapshot);
+    store_books.list = list;
+    return true;
+  });
 }

@@ -159,7 +159,21 @@ function renderPractice() {
   const withTasks = sessions.filter(s => s.tasks && s.tasks.length);
   if (withTasks.length) {
     const last = withTasks[0];
-    area.appendChild(el(`<h3 style="margin-top:20px">${escapeHtml(last.topic)}</h3>`));
+    const lastHead = el(`<div class="practice-group-head" style="margin-top:20px;padding-bottom:0;border-bottom:none">
+      <h3>${escapeHtml(last.topic)}</h3>
+      <div class="actions">
+        <button class="btn small danger del-last">Удалить сессию</button>
+      </div>
+    </div>`);
+    lastHead.querySelector('.del-last').addEventListener('click', () => {
+      showConfirmModal('Удалить сессию?', `Все задания по теме «${escapeHtml(last.topic)}» будут удалены вместе с мастерством и ошибками.`, () => {
+        for (const t of last.tasks) if (t.id) removeTopicMasterySource(t.id);
+        store_practice.sessions = store_practice.sessions.filter(s => s.id !== last.id);
+        removeTopicMistakes(last.topic, last.discId);
+        renderPractice();
+      });
+    });
+    area.appendChild(lastHead);
     const listBox = el('<div class="tasks-list"></div>');
     area.appendChild(listBox);
     let countedXP = last.tasks.reduce((a, t) => a + earnedXP(t), 0);
@@ -195,9 +209,23 @@ function renderPractice() {
         const headRow = el(`<div class="practice-group-head">
           <h3>${escapeHtml(g.topic)}</h3>
           <span class="disc-meta" style="margin:0">принято ИИ: ${accepted} из ${allTasks.length} · ${(DIFF_RANGES[g.sessions[0].difficulty] || DIFF_RANGES.normal).name}</span>
-          <button class="btn small">Ещё 5 заданий</button>
+          <div class="actions">
+            <button class="btn small danger del-group">Удалить блок</button>
+            <button class="btn small more-btn">Ещё 5 заданий</button>
+          </div>
         </div>`);
         hist.appendChild(headRow);
+        headRow.querySelector('.del-group').addEventListener('click', () => {
+          showConfirmModal('Удалить блок?', `Все задания по теме «${escapeHtml(g.topic)}» будут удалены вместе с мастерством и ошибками.`, () => {
+            for (const s of g.sessions) {
+              for (const t of s.tasks) if (t.id) removeTopicMasterySource(t.id);
+            }
+            const ids = new Set(g.sessions.map(s => s.id));
+            store_practice.sessions = store_practice.sessions.filter(s => !ids.has(s.id));
+            removeTopicMistakes(g.topic, g.discId);
+            renderPractice();
+          });
+        });
         const gList = el('<div class="tasks-list"></div>');
         hist.appendChild(gList);
         // XP: начисляем разницу начисленного опыта по всем сессиям группы
@@ -226,7 +254,7 @@ function renderPractice() {
         renderTasks(gList, allTasks, 0, gCtx);
 
         // догенерация: новые задания дописываются в группу и накапливаются
-        const moreBtn = headRow.querySelector('button');
+        const moreBtn = headRow.querySelector('.more-btn');
         moreBtn.addEventListener('click', async () => {
           moreBtn.disabled = true;
           moreBtn.textContent = 'Генерирую...';

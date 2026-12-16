@@ -58,9 +58,158 @@ function el(html) {
   return t.content.firstElementChild;
 }
 
+/* ================= Формулы (LaTeX → KaTeX) ================= */
+// Плейсхолдеры из Private Use Area: переживают escapeHtml и markdown-преобразования
+const MATH_OPEN = '\uE000';
+const MATH_CLOSE = '\uE001';
+const MATH_PLACEHOLDER_RE = /[\uE000]M(\d+)\uE001/g;
+const MATH_CACHE_LIMIT = 500;
+const mathCache = new Map();
+
+function getKatex() {
+  try {
+    if (typeof katex !== 'undefined' && katex && typeof katex.renderToString === 'function') return katex;
+  } catch { /* KaTeX не подключён */ }
+  try {
+    if (typeof window !== 'undefined' && window.katex && typeof window.katex.renderToString === 'function') return window.katex;
+  } catch { /* нет window */ }
+  return null;
+}
+
+// Извлекает формулы до markdown-разметки: $$…$$, \[…\], \(…\), $…$
+function extractMath(text) {
+  const src = String(text).replace(/\r\n?/g, '\n');
+  const spans = [];
+  let masked = '';
+  let i = 0;
+
+  const push = (tex, display) => {
+    spans.push({ tex, display });
+    masked += MATH_OPEN + 'M' + (spans.length - 1) + MATH_CLOSE;
+  };
+
+  while (i < src.length) {
+    // блок кода ```…``` — формулы внутри не трогаем
+    if (src.startsWith('```', i)) {
+      const fenceNl = src.indexOf('\n', i + 3);
+      if (fenceNl !== -1) {
+        const close = src.indexOf('```', fenceNl + 1);
+        const stop = close === -1 ? src.length : close + 3;
+        masked += src.slice(i, stop);
+        i = stop;
+        continue;
+      }
+    }
+    // инлайн-код `…`
+    if (src[i] === '`') {
+      const nl = src.indexOf('\n', i + 1);
+      const close = src.indexOf('`', i + 1);
+      if (close > i + 1 && (nl === -1 || close < nl)) {
+        masked += src.slice(i, close + 1);
+        i = close + 1;
+        continue;
+      }
+      masked += src[i++];
+      continue;
+    }
+    // \$ — литерал «$», формулу не открывает
+    if (src[i] === '\\' && src[i + 1] === '$') {
+      masked += '$';
+      i += 2;
+      continue;
+    }
+    // $$…$$ — display, приоритет над одиночным $
+    if (src.startsWith('$$', i)) {
+      const close = src.indexOf('$$', i + 2);
+      if (close > i + 2) {
+        push(src.slice(i + 2, close), true);
+        i = close + 2;
+        continue;
+      }
+      masked += '$$';
+      i += 2;
+      continue;
+    }
+    // \[…\] — display
+    if (src[i] === '\\' && src[i + 1] === '[') {
+      const close = src.indexOf('\\]', i + 2);
+      if (close !== -1) {
+        push(src.slice(i + 2, close), true);
+        i = close + 2;
+        continue;
+      }
+      masked += '\\[';
+      i += 2;
+      continue;
+    }
+    // \(…\) — inline
+    if (src[i] === '\\' && src[i + 1] === '(') {
+      const close = src.indexOf('\\)', i + 2);
+      if (close !== -1) {
+        push(src.slice(i + 2, close), false);
+        i = close + 2;
+        continue;
+      }
+      masked += '\\(';
+      i += 2;
+      continue;
+    }
+    // $…$ — inline с ограничениями (пробелы у делимитеров, цифра после закрывающего)
+    if (src[i] === '$' && i + 1 < src.length && !/\s/.test(src[i + 1])) {
+      const nl = src.indexOf('\n', i + 1);
+      const limit = nl === -1 ? src.length : nl;
+      let close = -1;
+      for (let j = i + 1; j < limit; j++) {
+        if (src[j] !== '$' || src[j - 1] === '\\' || /\s/.test(src[j - 1])) continue;
+        if (/[0-9]/.test(src[j + 1] || '')) continue;
+        close = j;
+        break;
+      }
+      if (close !== -1) {
+        push(src.slice(i + 1, close), false);
+        i = close + 1;
+        continue;
+      }
+    }
+    masked += src[i++];
+  }
+  return { masked, spans };
+}
+
+function renderMath(span) {
+  const katexLib = getKatex();
+  if (!katexLib) return `<span class="math-fallback">${escapeHtml(span.tex)}</span>`;
+  const key = (span.display ? '1:' : '0:') + span.tex;
+  const cached = mathCache.get(key);
+  if (cached !== undefined) return cached;
+  let html;
+  try {
+    html = katexLib.renderToString(span.tex, {
+      displayMode: !!span.display,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      output: 'htmlAndMathml'
+    });
+  } catch {
+    return `<span class="math-fallback">${escapeHtml(span.tex)}</span>`;
+  }
+  if (mathCache.size >= MATH_CACHE_LIMIT) mathCache.clear();
+  mathCache.set(key, html);
+  return html;
+}
+
+function restoreMath(html, spans) {
+  return String(html).replace(MATH_PLACEHOLDER_RE, (placeholder, idx) => {
+    const span = spans[+idx];
+    return span ? renderMath(span) : placeholder;
+  });
+}
+
 // Простой markdown → HTML
 function md(text) {
-  let t = String(text).replace(/\r\n?/g, '\n');
+  const { masked, spans } = extractMath(text);
+  let t = masked;
   const blocks = [];
   const stash = html => { blocks.push(html); return '\u0000' + (blocks.length - 1) + '\u0000'; };
   t = escapeHtml(t);
@@ -92,6 +241,10 @@ function md(text) {
     return html;
   });
   const lines = t.split('\n');
+  const isDisplayOnly = line => {
+    const m = line.trim().match(/^\uE000M(\d+)\uE001$/);
+    return !!(m && spans[+m[1]] && spans[+m[1]].display);
+  };
   let html = '', inUl = false, inOl = false;
   for (const line of lines) {
     const ul = line.match(/^\s*[-*•] (.*)$/);
@@ -105,11 +258,57 @@ function md(text) {
     } else {
       if (inUl) { html += '</ul>'; inUl = false; }
       if (inOl) { html += '</ol>'; inOl = false; }
-      if (line.trim() && !/^<h\d|^<pre|^<blockquote|^<table|^\u0000/.test(line.trim())) html += '<p>' + line + '</p>';
+      if (line.trim() && !isDisplayOnly(line) && !/^<h\d|^<pre|^<blockquote|^<table|^\u0000/.test(line.trim())) html += '<p>' + line + '</p>';
       else html += line;
     }
   }
   if (inUl) html += '</ul>';
   if (inOl) html += '</ol>';
-  return html.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]);
+  return restoreMath(html.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]), spans);
+}
+
+// Короткое всплывающее уведомление с опциональной кнопкой действия
+function showToast(text, opts = {}) {
+  const options = opts && typeof opts === 'object' ? opts : {};
+  let wrap = document.getElementById('app-toasts');
+  if (!wrap) {
+    wrap = el('<div id="app-toasts" class="ach-toasts"></div>');
+    document.body.appendChild(wrap);
+  }
+  const action = options.action && options.action.label ? options.action : null;
+  const duration = Number(options.duration) > 0 ? Number(options.duration) : 4000;
+  const toast = el(`<div class="ach-toast app-toast" role="status">
+    <span class="icon">${icon('award')}</span>
+    <div class="toast-body"><div class="ach-toast-sub">${escapeHtml(text)}</div></div>
+    ${action ? `<button class="btn small toast-action">${escapeHtml(action.label)}</button>` : ''}
+  </div>`);
+  wrap.appendChild(toast);
+  const dismiss = () => {
+    if (!toast.isConnected) return;
+    toast.classList.add('out');
+    setTimeout(() => toast.remove(), 500);
+  };
+  if (action) {
+    toast.querySelector('.toast-action').addEventListener('click', () => {
+      toast.remove();
+      if (typeof action.onClick !== 'function') return;
+      try {
+        const result = action.onClick();
+        if (result && typeof result.catch === 'function') result.catch(e => appLog('toast_action_error', e && e.message));
+      } catch (e) {
+        appLog('toast_action_error', e && e.message);
+      }
+    });
+  }
+  setTimeout(dismiss, duration);
+  return toast;
+}
+
+// Инлайн-markdown для коротких фрагментов (вопросы, ответы, карточки): формулы, код, жирный
+function mdInline(text) {
+  const { masked, spans } = extractMath(text);
+  let t = escapeHtml(masked);
+  t = t.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  t = t.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
+  return restoreMath(t, spans);
 }

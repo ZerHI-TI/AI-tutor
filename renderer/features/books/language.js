@@ -43,6 +43,23 @@ function removeLangEntry(id) {
   store_lang.entries = store_lang.entries.filter(e => e.id !== id);
 }
 
+if (typeof Undo !== 'undefined') {
+  Undo.registerHandler('langCard.delete', payload => {
+    const p = payload || {};
+    const entry = p.entry;
+    if (!entry || typeof entry !== 'object' || !entry.term) return false;
+    const term = String(p.term || entry.term).trim().toLowerCase();
+    const list = store_lang.entries;
+    if (list.some(x => x.id === entry.id || (term && String(x.term || '').trim().toLowerCase() === term))) return false;
+    let copy;
+    try { copy = JSON.parse(JSON.stringify(entry)); } catch { copy = entry; }
+    const idx = Math.max(0, Math.min(Number.isInteger(p.index) ? p.index : list.length, list.length));
+    list.splice(idx, 0, copy);
+    store_lang.entries = list;
+    return true;
+  });
+}
+
 /* Бейджи достоверности из ответов модели.
    Модель помечает утверждения токенами ⟦verified⟧ / ⟦generated⟧ / ⟦check⟧ —
    заменяем их на бейджи после рендера markdown. */

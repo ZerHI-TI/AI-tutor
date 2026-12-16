@@ -2,12 +2,14 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src *; img-src 'self' data: blob:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' file: data:; connect-src *; img-src 'self' data: blob:">
   <title>AI-тьютор</title>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="app">
+    <button id="sidebar-toggle" class="icon-btn sidebar-toggle hidden" title="Показать меню (Ctrl+B)">☰</button>
     <aside id="sidebar">
       <div class="logo">
         <span class="logo-icon" data-icon="graduation"></span>
@@ -16,6 +18,9 @@
 
       <button class="nav-btn" data-nav="dashboard" id="nav-dashboard">
         <span class="icon" data-icon="home"></span>Сегодня
+      </button>
+      <button class="nav-btn" data-nav="calendar" id="nav-calendar">
+        <span class="icon" data-icon="calendar"></span>Календарь<span id="calendar-badge" class="nav-badge hidden"></span>
       </button>
       <button class="nav-btn" data-nav="profile" id="nav-profile">
         <span class="icon" data-icon="award"></span>Профиль
@@ -51,6 +56,9 @@
       <!-- Дашборд -->
       <section id="view-dashboard" class="view"></section>
 
+      <!-- Календарь: недельный и месячный обзор этапов -->
+      <section id="view-calendar" class="view view-calendar"></section>
+
       <!-- Дисциплина: контейнер, рендерится JS -->
       <section id="view-discipline" class="view"></section>
 
@@ -79,7 +87,7 @@
       <section id="view-settings" class="view">
         <h1>Настройки</h1>
 
-        <div class="settings-group" style="max-width:540px">
+        <div class="settings-group" id="settings-appearance" style="max-width:540px">
           <h3>Внешний вид</h3>
           <p class="hint">Тема, цвет акцента и шрифт применяются сразу и сохраняются на этом компьютере.</p>
           <div class="theme-presets" id="theme-presets"></div>
@@ -96,9 +104,18 @@
           </label>
         </div>
 
+        <div class="settings-group" id="settings-hotkeys" style="margin-top:24px;max-width:540px">
+          <h3>Горячие клавиши</h3>
+          <p class="hint">Навигация и чат с клавиатуры. Нажмите «Изменить» и введите новую комбинацию — изменения применяются сразу и сохраняются на этом компьютере. Зарезервированные комбинации не переназначаются.</p>
+          <div id="hotkeys-list" class="hotkeys-list"></div>
+          <div class="controls" style="margin:14px 0 0">
+            <button id="hotkeys-reset" class="btn small danger">Сбросить всё к дефолтам</button>
+          </div>
+        </div>
+
         <h1 style="margin-top:28px;font-size:22px">Настройки API</h1>
         <p class="hint">Подходит любой OpenAI-совместимый API: OpenAI, OpenRouter, DeepSeek, Together, локальные модели (Ollama, LM Studio) и т.д. Ключ хранится только на этом компьютере.</p>
-        <div class="settings-form">
+        <div class="settings-form" id="settings-api">
           <label>Base URL
             <input id="set-baseurl" type="text" placeholder="https://api.openai.com/v1">
           </label>
@@ -188,13 +205,20 @@
   <script src="core/logging.js"></script>
   <script src="core/ai.js"></script>
   <script src="core/validation.js"></script>
+  <script src="vendor/katex/katex.min.js"></script>
   <script src="core/ui.js"></script>
+  <script src="core/undo.js"></script>
+  <script src="core/calendar.js"></script>
   <script src="core/notifications.js"></script>
   <script src="components/anki.js"></script>
   <script src="core/navigation.js"></script>
+  <script src="core/pomodoro.js"></script>
+  <script src="core/cmdk.js"></script>
+  <script src="core/hotkeys.js"></script>
   <script src="components/content.js"></script>
   <script src="features/profile.js"></script>
   <script src="features/dashboard.js"></script>
+  <script src="features/calendar.js"></script>
   <script src="features/disciplines/plan.js"></script>
   <script src="features/disciplines/lessons.js"></script>
   <script src="features/disciplines/chat.js"></script>
@@ -213,6 +237,7 @@
   <script src="features/practice.js"></script>
   <script src="features/mistakes.js"></script>
   <script src="features/projects.js"></script>
+  <script src="features/pomodoro.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

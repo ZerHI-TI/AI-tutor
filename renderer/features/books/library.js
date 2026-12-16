@@ -69,7 +69,7 @@ function renderBooks() {
       const pct = b.chapters.length ? Math.round(done / b.chapters.length * 100) : 0;
       const u = bookUnderstanding(b);
       const card = el(`<div class="disc-card">
-        <div class="disc-name"><span class="icon" data-icon="book"></span>${escapeHtml(b.title)}</div>
+        <div class="disc-name"><span class="icon" data-icon="book"></span>${escapeHtml(cleanBookTitle(b.title) || b.title)}</div>
         <div class="disc-meta">${(b.format || '').toUpperCase()} · глав: ${b.chapters.length}${u != null ? ` · понимание: ${u}%` : ''}${b.doneAt ? ' · разобрана ✓' : ''}</div>
         <div class="progressbar"><div style="width:${pct}%"></div></div>
         <div class="disc-meta" style="margin-top:8px;margin-bottom:0">глав закрыто: ${done} из ${b.chapters.length}</div>

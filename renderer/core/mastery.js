@@ -100,7 +100,7 @@ function getAllMastery(discId = null) {
     .sort((a, b) => a.score - b.score || b.updatedAt - a.updatedAt);
 }
 
-function updateTopicMastery({ topic, discId = null, score, attempts = 1, timeSec = 0, difficulty = null }) {
+function updateTopicMastery({ topic, discId = null, score, attempts = 1, timeSec = 0, difficulty = null, sourceId = null }) {
   const norm = normTopic(topic);
   if (!norm) return null;
   const all = store_mastery.topics;
@@ -112,7 +112,7 @@ function updateTopicMastery({ topic, discId = null, score, attempts = 1, timeSec
   const numScore = Math.min(1, Math.max(0, +score || 0));
   const numAttempts = Math.max(1, Math.round(+attempts) || 1);
   const numTime = Math.max(0, Math.round(+timeSec) || 0);
-  entry.history = [...(entry.history || []), { score: numScore, attempts: numAttempts, timeSec: numTime, difficulty: difficulty != null ? +difficulty : null, at: Date.now() }].slice(-MASTERY_HISTORY_LIMIT);
+  entry.history = [...(entry.history || []), { score: numScore, attempts: numAttempts, timeSec: numTime, difficulty: difficulty != null ? +difficulty : null, at: Date.now(), sourceId: sourceId || null }].slice(-MASTERY_HISTORY_LIMIT);
   entry.totalChecks = (entry.totalChecks || 0) + 1;
   if (numScore < 1) entry.errorCount = (entry.errorCount || 0) + 1;
   Object.assign(entry, computeMastery(entry.history));
@@ -225,6 +225,50 @@ function reviewMistake(id, isCorrect, { userAnswer, feedback } = {}) {
 
 function removeMistake(id) {
   store_mistakes.entries = store_mistakes.entries.filter(m => m.id !== id);
+}
+
+function removeTopicMastery(key) {
+  if (!key) return;
+  const all = store_mastery.topics;
+  if (!Object.prototype.hasOwnProperty.call(all, key)) return;
+  delete all[key];
+  store_mastery.topics = all;
+}
+
+function removeDisciplineMastery(discId) {
+  const all = store_mastery.topics;
+  for (const key of Object.keys(all)) {
+    if (all[key].discId === discId) delete all[key];
+  }
+  store_mastery.topics = all;
+}
+
+function removeDisciplineMistakes(discId) {
+  store_mistakes.entries = store_mistakes.entries.filter(m => m.discId !== discId);
+}
+
+function removeTopicMistakes(topic, discId = null) {
+  const norm = normTopic(topic);
+  if (!norm) return;
+  store_mistakes.entries = store_mistakes.entries.filter(m => !(m.normTopic === norm && (!discId || m.discId === discId)));
+}
+
+function removeTopicMasterySource(sourceId) {
+  if (!sourceId) return;
+  const all = store_mastery.topics;
+  for (const key of Object.keys(all)) {
+    const entry = all[key];
+    if (!entry.history || !entry.history.length) continue;
+    const before = entry.history.length;
+    entry.history = entry.history.filter(h => h.sourceId !== sourceId);
+    const removed = before - entry.history.length;
+    if (!removed) continue;
+    entry.totalChecks = Math.max(0, (entry.totalChecks || 0) - removed);
+    entry.errorCount = entry.history.filter(h => (h.score || 0) < 1).length;
+    Object.assign(entry, computeMastery(entry.history));
+    entry.updatedAt = Date.now();
+  }
+  store_mastery.topics = all;
 }
 
 function getDueMistakes(now = Date.now()) {

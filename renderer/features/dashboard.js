@@ -1,6 +1,38 @@
 'use strict';
 
 /* ================= Дашборд «Сегодня» ================= */
+/* Карточка «Неделя»: три ближайших этапа и переход в календарь */
+function renderWeekCard() {
+  const block = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="calendar"></span>Неделя</div></div>');
+  const card = el('<div class="calendar-week-card"></div>');
+  let entries = [];
+  if (typeof collectStageEntries === 'function') {
+    const today = dayKey(calendarToday());
+    entries = collectStageEntries({ includeCompleted: false })
+      .filter(e => e.dueKey && e.dueKey >= today)
+      .sort((a, b) => (a.dueKey < b.dueKey ? -1 : a.dueKey > b.dueKey ? 1 : a.order - b.order))
+      .slice(0, 3);
+  }
+  if (!entries.length) {
+    card.appendChild(el('<div class="disc-meta" style="margin:0">Ближайших этапов нет — распределите план в календаре.</div>'));
+  } else {
+    for (const entry of entries) {
+      card.appendChild(el(`<div class="calendar-week-row">
+        <span class="calendar-week-date">${escapeHtml(fmtDate(entry.dueDate))}</span>
+        <b>${escapeHtml(entry.title)}</b>
+        <span class="calendar-week-disc">${escapeHtml(entry.discName)}</span>
+      </div>`));
+    }
+  }
+  const actions = el('<div class="calendar-week-actions"></div>');
+  const btn = el('<button class="btn small">Открыть календарь</button>');
+  btn.addEventListener('click', () => navigate('calendar'));
+  actions.appendChild(btn);
+  card.appendChild(actions);
+  block.appendChild(card);
+  return block;
+}
+
 function renderDashboard() {
   checkOverduePenalties(); // списание XP за просроченные этапы
   if (typeof notifications !== 'undefined') notifications.rescan();
@@ -31,6 +63,9 @@ function renderDashboard() {
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="check"></span>Этапов закрыто</div><div class="stat-value accent">${doneItems} / ${totalItems}</div></div>
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="alert"></span>Просрочено</div><div class="stat-value" style="color:${overdue.length ? 'var(--bad)' : 'var(--good)'}">${overdue.length}</div></div>
   </div>`));
+
+  if (typeof renderPomodoroCard === 'function') root.appendChild(renderPomodoroCard());
+  root.appendChild(renderWeekCard());
 
   // Напоминания
   if (overdue.length || dueToday.length) {

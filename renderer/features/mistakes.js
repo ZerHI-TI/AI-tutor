@@ -54,7 +54,16 @@ function renderMistakes() {
           <span class="disc-meta" style="margin:0">${m.score}/100 · ${masteryLevelLabel(m.score)} · точность ${m.accuracy}% · с 1-й попытки ${m.firstTryRate}%${openCount ? ` · ошибок: ${openCount}` : ''}</span>
         </div>
         <div class="progressbar mastery-bar"><div style="width:${m.score}%;background:${masteryColor(m.score)}"></div></div>
+        <button class="icon-btn mastery-del" title="Удалить мастерство по теме"><span class="icon" data-icon="trash"></span></button>
       </div>`);
+      row.querySelector('.mastery-del').addEventListener('click', e => {
+        e.stopPropagation();
+        showConfirmModal('Удалить мастерство по теме?', `Тема «${m.topic}» исчезнет из списка мастерства. Журнал ошибок и задания останутся.`, () => {
+          removeTopicMastery(m.key || topicKey(m.normTopic, m.discId));
+          if (mistakesTopicFilter === m.normTopic) mistakesTopicFilter = null;
+          renderMistakes();
+        });
+      });
       row.addEventListener('click', () => {
         mistakesTopicFilter = mistakesTopicFilter === m.normTopic ? null : m.normTopic;
         mistakesFilter = 'all';
@@ -124,8 +133,8 @@ function renderReviewCard(entry, isDue) {
       </div>
       <button class="icon-btn mist-del" title="Удалить из журнала ошибок"><span class="icon" data-icon="trash"></span></button>
     </div>
-    <div class="task-q">${escapeHtml(entry.question)}</div>
-    ${entry.userAnswer ? `<div class="mistake-prev"><span class="hint" style="margin:0">Ваш прошлый ответ:</span> ${escapeHtml(entry.userAnswer)}</div>` : ''}
+    <div class="task-q">${mdInline(entry.question)}</div>
+    ${entry.userAnswer ? `<div class="mistake-prev"><span class="hint" style="margin:0">Ваш прошлый ответ:</span> ${mdInline(entry.userAnswer)}</div>` : ''}
     <div class="mistake-answer-area"></div>
   </div>`);
 
@@ -148,19 +157,19 @@ function renderReviewCard(entry, isDue) {
       ? (updated.resolvedAt ? 'Отлично! Тема закреплена — ошибка переведена в отработанные.' : `Верно! Следующее повторение ${formatSrsInterval(updated.srs.dueAt - Date.now())}.`)
       : `Пока неверно. Правильный ответ: ${entry.correctAnswer}. Следующее повторение через 10 мин.`;
     area.innerHTML = '';
-    area.appendChild(el(`<div class="${isCorrect ? 'ok-note' : 'task-fb-bad'}">${escapeHtml(nextText)}</div>`));
-    if (feedbackText) area.appendChild(el(`<div class="disc-meta" style="margin-top:4px">${escapeHtml(feedbackText)}</div>`));
+    area.appendChild(el(`<div class="${isCorrect ? 'ok-note' : 'task-fb-bad'}">${mdInline(nextText)}</div>`));
+    if (feedbackText) area.appendChild(el(`<div class="disc-meta" style="margin-top:4px">${mdInline(feedbackText)}</div>`));
     if (isDue) setTimeout(() => { if (card.isConnected) card.remove(); }, 4000);
   };
 
   if (Array.isArray(entry.options) && entry.options.length) {
     for (const opt of entry.options) {
-      const btn = el(`<button class="quiz-opt">${escapeHtml(opt)}</button>`);
+      const btn = el(`<button class="quiz-opt">${mdInline(opt)}</button>`);
       btn.addEventListener('click', () => {
         const ok = opt === entry.correctAnswer;
-        area.querySelectorAll('.quiz-opt').forEach(b => {
+        area.querySelectorAll('.quiz-opt').forEach((b, bi) => {
           b.disabled = true;
-          if (b.textContent === entry.correctAnswer) b.classList.add('correct');
+          if (entry.options[bi] === entry.correctAnswer) b.classList.add('correct');
         });
         if (!ok) btn.classList.add('wrong');
         finishReview(ok, ok ? '' : entry.feedback, opt);
@@ -181,14 +190,14 @@ function renderReviewCard(entry, isDue) {
       try {
         const graded = await gradeTaskAnswer({ question: entry.question, answer: entry.correctAnswer, attempts: 0 }, ans);
         fb.innerHTML = '';
-        fb.appendChild(el(`<div class="${graded.accepted ? 'ok-note' : 'task-fb-bad'}">${escapeHtml(graded.feedback || (graded.accepted ? 'Верно!' : 'Есть ошибки.'))}</div>`));
+        fb.appendChild(el(`<div class="${graded.accepted ? 'ok-note' : 'task-fb-bad'}">${mdInline(graded.feedback || (graded.accepted ? 'Верно!' : 'Есть ошибки.'))}</div>`));
         if (graded.accepted) {
           finishReview(true, graded.feedback, ans);
         } else {
           const updated = reviewMistake(entry.id, false, { userAnswer: ans, feedback: graded.feedback });
           updateTopicMastery({ topic: entry.topic, discId: entry.discId, score: 0, attempts: graded.attempt, timeSec: Math.max(1, Math.round((Date.now() - startedAt) / 1000)), difficulty: entry.difficulty });
           updateMistakesBadge();
-          fb.appendChild(el(`<div class="disc-meta" style="margin-top:6px">Правильный ответ: ${escapeHtml(entry.correctAnswer)} · повторение через 10 мин</div>`));
+          fb.appendChild(el(`<div class="disc-meta" style="margin-top:6px">Правильный ответ: ${mdInline(entry.correctAnswer)} · повторение через 10 мин</div>`));
         }
       } catch (e) {
         showError(fb, e);
@@ -197,7 +206,7 @@ function renderReviewCard(entry, isDue) {
       btn.textContent = 'Проверить ответ';
     });
     showAnsBtn.addEventListener('click', () => {
-      fb.innerHTML = `<div class="disc-meta">Эталонный ответ: ${escapeHtml(entry.correctAnswer)}</div>`;
+      fb.innerHTML = `<div class="disc-meta">Эталонный ответ: ${mdInline(entry.correctAnswer)}</div>`;
     });
     row.appendChild(btn);
     row.appendChild(showAnsBtn);
@@ -227,9 +236,9 @@ function renderJournalRow(entry) {
         <button class="icon-btn mist-del" title="Удалить запись"><span class="icon" data-icon="trash"></span></button>
       </div>
     </div>
-    <div class="task-q">${escapeHtml(entry.question)}</div>
-    <div class="disc-meta" style="margin-top:6px">Ваш ответ: ${escapeHtml(entry.userAnswer || '—')} · Верно: ${escapeHtml(entry.correctAnswer)}</div>
-    ${entry.feedback ? `<div class="mistake-fb">${escapeHtml(entry.feedback)}</div>` : ''}
+    <div class="task-q">${mdInline(entry.question)}</div>
+    <div class="disc-meta" style="margin-top:6px">Ваш ответ: ${mdInline(entry.userAnswer || '—')} · Верно: ${mdInline(entry.correctAnswer)}</div>
+    ${entry.feedback ? `<div class="mistake-fb">${mdInline(entry.feedback)}</div>` : ''}
     <div class="mistake-review-slot hidden"></div>
   </div>`);
   row.querySelector('.mist-del').addEventListener('click', () => {

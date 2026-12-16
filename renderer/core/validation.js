@@ -49,6 +49,6 @@ function validateTasks(data, range) {
   return ts.map(t => {
     let xp = Math.round(+(t && t.xp)) || (range ? range.min : 1);
     if (range) xp = Math.min(range.max, Math.max(range.min, xp));
-    return { question: asStr(t && t.question), answer: asStr(t && t.answer), xp };
+    return { id: 't' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), question: asStr(t && t.question), answer: asStr(t && t.answer), xp };
   }).filter(t => t.question && t.answer);
 }

@@ -4,12 +4,83 @@
 let current = { type: 'dashboard', discId: null, tab: 'plan', bookId: null, chapterId: null };
 let pendingChatContext = null; // {discId, itemId, itemTitle}
 let pendingBookChatContext = null; // {bookId, chapterId, chapterTitle}
+let navHistory = [];
+let navIndex = -1;
+let navFromHistory = false;
+const NAV_HISTORY_LIMIT = 50;
+
+function navRoute(type, discId = null, tab = 'plan', bookId = null, chapterId = null, projectId = null) {
+  return { type, discId, tab, bookId, chapterId, projectId };
+}
+
+function navSameRoute(a, b) {
+  return !!a && !!b && a.type === b.type && a.discId === b.discId && a.tab === b.tab &&
+    a.bookId === b.bookId && a.chapterId === b.chapterId && a.projectId === b.projectId;
+}
+
+function navPushRoute(route) {
+  if (navSameRoute(navHistory[navIndex], route)) return;
+  navHistory = navHistory.slice(0, navIndex + 1);
+  navHistory.push(route);
+  if (navHistory.length > NAV_HISTORY_LIMIT) navHistory = navHistory.slice(-NAV_HISTORY_LIMIT);
+  navIndex = navHistory.length - 1;
+}
+
+/* Стек слоёв поверх приложения (модалки, оверлеи): Esc закрывает верхний */
+let navLayers = [];
+
+function navPushLayer(id, close) {
+  if (!id || typeof close !== 'function') return false;
+  navLayers = navLayers.filter(l => l.id !== id);
+  navLayers.push({ id, close });
+  return true;
+}
+
+function navPopLayer(id) {
+  const before = navLayers.length;
+  navLayers = navLayers.filter(l => l.id !== id);
+  return navLayers.length !== before;
+}
+
+function navLayerIsOpen(id) {
+  return navLayers.some(l => l.id === id);
+}
+
+function closeTopNavLayer() {
+  const top = navLayers[navLayers.length - 1];
+  if (!top) return false;
+  navLayers = navLayers.slice(0, -1);
+  try { top.close(); } catch { /* слой мог быть уже удалён */ }
+  return true;
+}
+
+function navigateBack() {
+  if (navIndex <= 0) return false;
+  navIndex--;
+  navFromHistory = true;
+  const r = navHistory[navIndex];
+  navigate(r.type, r.discId, r.tab, r.bookId, r.chapterId, r.projectId);
+  return true;
+}
+
+function navigateForward() {
+  if (navIndex < 0 || navIndex >= navHistory.length - 1) return false;
+  navIndex++;
+  navFromHistory = true;
+  const r = navHistory[navIndex];
+  navigate(r.type, r.discId, r.tab, r.bookId, r.chapterId, r.projectId);
+  return true;
+}
 
 function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = null, projectId = null) {
   if (typeof notifications !== 'undefined') notifications.rescan();
-  current = { type, discId, tab, bookId, chapterId, projectId };
+  const route = navRoute(type, discId, tab, bookId, chapterId, projectId);
+  if (!navFromHistory) navPushRoute(route);
+  navFromHistory = false;
+  current = route;
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.getElementById('nav-dashboard').classList.toggle('active', type === 'dashboard');
+  document.getElementById('nav-calendar').classList.toggle('active', type === 'calendar');
   document.getElementById('nav-profile').classList.toggle('active', type === 'profile');
   document.getElementById('nav-settings').classList.toggle('active', type === 'settings');
   document.getElementById('nav-books').classList.toggle('active', type === 'books' || type === 'book');
@@ -17,15 +88,20 @@ function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = 
   document.getElementById('nav-mistakes').classList.toggle('active', type === 'mistakes');
   document.getElementById('nav-projects').classList.toggle('active', type === 'projects' || type === 'project');
   updateMistakesBadge();
+  if (typeof updateCalendarBadge === 'function') updateCalendarBadge();
   if (type === 'dashboard') {
     renderDashboard();
     document.getElementById('view-dashboard').classList.add('active');
+  } else if (type === 'calendar') {
+    renderCalendar();
+    document.getElementById('view-calendar').classList.add('active');
   } else if (type === 'profile') {
     renderProfile();
     document.getElementById('view-profile').classList.add('active');
   } else if (type === 'settings') {
     renderAppearanceControls();
     if (typeof renderNotificationControls !== 'undefined') renderNotificationControls();
+    if (typeof renderHotkeySettings === 'function') renderHotkeySettings();
     document.getElementById('view-settings').classList.add('active');
   } else if (type === 'practice') {
     renderPractice();
@@ -51,9 +127,37 @@ function navigate(type, discId = null, tab = 'plan', bookId = null, chapterId = 
   }
   renderSidebar();
   document.getElementById('main').scrollTop = 0;
+  if (typeof applyHotkeyTitles === 'function') applyHotkeyTitles();
 }
 
+/* ================= Сайдбар: сворачивание ================= */
+let sidebarCollapsed = false;
+try { sidebarCollapsed = localStorage.getItem('ui_sidebar_collapsed') === '1'; } catch { /* хранилище недоступно */ }
+
+function applySidebarState() {
+  const app = document.getElementById('app');
+  if (app) app.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  const toggle = document.getElementById('sidebar-toggle');
+  if (toggle) toggle.classList.toggle('hidden', !sidebarCollapsed);
+}
+
+function setSidebarCollapsed(value) {
+  sidebarCollapsed = !!value;
+  try { localStorage.setItem('ui_sidebar_collapsed', sidebarCollapsed ? '1' : '0'); } catch { /* хранилище недоступно */ }
+  applySidebarState();
+}
+
+function toggleSidebar() {
+  setSidebarCollapsed(!sidebarCollapsed);
+  return true;
+}
+
+applySidebarState();
+const sidebarToggle = document.getElementById('sidebar-toggle');
+if (sidebarToggle) sidebarToggle.addEventListener('click', () => setSidebarCollapsed(false));
+
 document.getElementById('nav-dashboard').addEventListener('click', () => navigate('dashboard'));
+document.getElementById('nav-calendar').addEventListener('click', () => navigate('calendar'));
 document.getElementById('nav-profile').addEventListener('click', () => navigate('profile'));
 document.getElementById('nav-practice').addEventListener('click', () => navigate('practice'));
 document.getElementById('nav-mistakes').addEventListener('click', () => navigate('mistakes'));
@@ -150,15 +254,20 @@ function showConfirmModal(title, message, onConfirm) {
   });
 }
 
-/* Модальное окно с полем ввода (prompt() в Electron не поддерживается) */
-function showInputModal(title, placeholder, onSubmit) {
+/* Модальное окно с полем ввода (prompt() в Electron не поддерживается).
+   opts.type === 'date' — поле даты с min/value; opts.okLabel меняет подпись кнопки. */
+function showInputModal(title, placeholder, onSubmit, opts = {}) {
+  const isDate = opts && opts.type === 'date';
+  const value = opts && opts.value != null ? String(opts.value) : '';
+  const min = opts && opts.min ? ` min="${escapeHtml(opts.min)}"` : '';
+  const okLabel = opts && opts.okLabel ? String(opts.okLabel) : 'Создать';
   const overlay = el(`<div class="modal-overlay">
     <div class="modal">
       <h3>${escapeHtml(title)}</h3>
-      <input type="text" placeholder="${escapeHtml(placeholder)}">
+      <input type="${isDate ? 'date' : 'text'}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value)}"${min}>
       <div class="modal-actions">
         <button class="btn modal-cancel">Отмена</button>
-        <button class="btn primary modal-ok">Создать</button>
+        <button class="btn primary modal-ok">${escapeHtml(okLabel)}</button>
       </div>
     </div>
   </div>`);

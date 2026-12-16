@@ -7,7 +7,7 @@ const vm = require('vm');
 const { JSDOM } = require('jsdom');
 
 const EXPORTED = [
-  'parseJSON', 'md', 'escapeHtml', 'calcStreak', 'recordActivity', 'todayKey',
+  'parseJSON', 'md', 'mdInline', 'escapeHtml', 'calcStreak', 'recordActivity', 'todayKey',
   'store', 'settings', 'callAI', 'saveDiscipline', 'getDiscipline', 'addJournal',
   'stepUnlocked', 'lessonSteps', 'renderQuiz', 'renderFlashcards', 'renderTasks',
   'stageUnlockDate', 'isStageLocked', 'renderStage',
@@ -22,7 +22,7 @@ const EXPORTED = [
   'onCourseCompleted', 'getProfile', 'saveProfile', 'renderProfile', 'GENERIC_ACHIEVEMENTS',
   'THEME_LEVEL_XP', 'LEVEL_NAMES',
   'detectStructure', 'splitIntoSections', 'decodeTextFile', 'bookUnderstanding',
-  'store_books', 'saveBook', 'getBook', 'deleteBook', 'bookTextStore', 'checkBookDone',
+  'store_books', 'saveBook', 'getBook', 'deleteBook', 'bookTextStore', 'checkBookDone', 'cleanBookTitle',
   'renderBooks', 'renderBook', 'BOOK_PASS_RATIO',
   'validateLangEntries', 'store_lang', 'addLangEntry', 'removeLangEntry', 'getLangDict',
   'langEntriesForBook', 'renderConfidenceBadges', 'sendLangToAnki', 'exportLangCardsForAnki', 'langEntryToCard',
@@ -32,12 +32,53 @@ const EXPORTED = [
   'parsePdf', 'extractPageImages', 'closeReaderPdf',
   'notifications',
   'store_mastery', 'store_mistakes', 'computeMastery', 'updateTopicMastery', 'getTopicMastery', 'getAllMastery',
-  'recordMistake', 'reviewMistake', 'removeMistake', 'getDueMistakes', 'getMistakesForTopic',
+  'recordMistake', 'reviewMistake', 'removeMistake', 'removeTopicMastery', 'getDueMistakes', 'getMistakesForTopic',
   'getAdaptiveDifficulty', 'buildAdaptivePrompt', 'masteryLevelLabel', 'SRS_INTERVALS_MS', 'SRS_MASTERED_STAGE',
   'renderMistakes', 'gradeTaskAnswer', 'updateMistakesBadge',
+  'safeSet', 'removeDisciplineMastery', 'removeDisciplineMistakes', 'removeTopicMasterySource', 'removeTopicMistakes',
+  'removePracticeTask', 'store_practice', 'renderExamTab', 'renderChatTab', 'renderDiscSettingsTab',
+  'comboNumberField', 'renderCertificate', 'renderDiscipline', 'loadNotifConfig',
+  'openCommandPalette', 'closeCommandPalette', 'toggleCommandPalette',
+  'buildCommands', 'filterCommands', 'renderCommandPalette',
+  'ACTIONS', 'getBindings', 'getBinding', 'setBinding', 'resetBinding', 'resetBindings',
+  'getHotkeyOverrides', 'validateHotkeyCombo', 'matchEvent', 'comboFromEvent', 'comboLabel',
+  'parseCombo', 'normalizeCombo', 'getHotkeyHelp', 'navigateBack', 'navigateForward',
+  'toggleSidebar', 'setSidebarCollapsed', 'getActiveChat', 'sendActiveChat', 'focusActiveChat',
+  'hotkeyIsMac', 'openHotkeyHelp', 'closeHotkeyHelp', 'renderHotkeySettings',
+  'openHotkeyRecorder', 'applyHotkeyTitles', 'hotkeyEscape',
+  'activityDayValue', 'recordFocusActivity',
+  'navPushLayer', 'navPopLayer', 'navLayerIsOpen', 'closeTopNavLayer', 'showConfirmModal', 'showInputModal',
+  'setPomodoroStreak', 'renderActivityHeatmap',
+  'POMODORO_MODES', 'POMODORO_DEFAULTS', 'POMODORO_LIMITS', 'getPomodoroSettings', 'savePomodoroSettings',
+  'resetPomodoroSettings', 'pomodoroPlannedSec', 'pomodoroNow', 'pomodoroDateKey', 'pomodoroSessionDateKey',
+  'pomodoroMergeCtx', 'pomodoroCurrentContext', 'pomodoroGetState', 'pomodoroSubscribe', 'pomodoroSetContext',
+  'pomodoroRestore', 'pomodoroTakeRestoreNotice', 'pomodoroStart', 'pomodoroPause', 'pomodoroResume',
+  'pomodoroToggle', 'pomodoroReset', 'pomodoroSkip', 'pomodoroStop', 'pomodoroTick', 'pomodoroNextMode',
+  'pomodoroFinish', 'pomodoroEnsureTicker', 'pomodoroSessionId', 'pomodoroNormalizeSession',
+  'pomodoroPruneSessions', 'pomodoroSanitizeSessions', 'getPomodoroSessions', 'pomodoroBuildSession',
+  'pomodoroLogSession', 'pomodoroFocusStreak', 'pomodoroShiftDateKey', 'pomodoroRegisterAchievements',
+  'getFocusStats', 'getFocusToday', 'pomodoroEnsureAudio', 'pomodoroPlaySound', 'pomodoroToast',
+  'pomodoroNotify', 'applyPomodoroImport',
+  'pomodoroFormatTime', 'renderPomodoroWidget', 'updatePomodoroWidget', 'openPomodoroOverlay',
+  'closePomodoroOverlay', 'togglePomodoroFocus', 'updatePomodoroOverlay', 'pomodoroUpdateTitle',
+  'renderPomodoroSettings', 'renderPomodoroCard', 'pomodoroInitUI',
+  'calendarToday', 'dayKey', 'parseDayKey', 'addDays', 'addWorkDays', 'workdayCount', 'calendarDayCount',
+  'isWorkday', 'nextWorkday', 'getWeekStart', 'getWeekDays', 'getMonthGrid',
+  'DEFAULT_CALENDAR_SETTINGS', 'getCalendarSettings', 'setCalendarSettings',
+  'stageDueKey', 'stageUnlockKey', 'stageStarted', 'dayStartTs', 'dayEndTs',
+  'collectStageEntries', 'getStagesForDay', 'getUndatedStages', 'getWeekLoad', 'getMonthLoad', 'countOverdueStages',
+  'planStageMove', 'setStageDueDate', 'recomputeUnlockChain', 'applyStageChanges',
+  'undoLastCalendarChange', 'calendarUndoDepth', 'autoDistributePlan', 'applyAutoDistribute',
+  'checkCalendarAchievements',
+  'renderCalendar', 'renderWeekGrid', 'renderMonthGrid', 'renderDayCell', 'calendarChip',
+  'openStageDateEditor', 'openAutoDistributeModal', 'renderCalendarSettings',
+  'updateCalendarBadge', 'calendarToast', 'calendarShiftPeriod', 'calendarGoToday', 'refreshCalendarRelated',
+  'calendarWeekTitle', 'calendarMonthTitle', 'renderWeekCard',
+  'Undo', 'showToast', 'deleteBookSoft', 'deleteStage', 'deleteFlashcard', 'undoRefreshUI', 'undoRunLastHotkey',
+  'UNDO_LIMIT', 'UNDO_TEXT_TTL_MS', 'recomputeStageUnlockChain',
 ];
 
-function createApp(fetchImpl) {
+function createApp(fetchImpl, options = {}) {
   const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
   const bodyHtml = html
     .match(/<body>([\s\S]*?)<\/body>/)[1]
@@ -47,6 +88,12 @@ function createApp(fetchImpl) {
     url: 'https://app.local/'
   });
   const { window } = dom;
+  if (options && options.localStorage && typeof options.localStorage === 'object') {
+    for (const [key, value] of Object.entries(options.localStorage)) {
+      if (value == null) continue;
+      window.localStorage.setItem(key, String(value));
+    }
+  }
 
   const notifyCalls = [];
   window.notify = {
@@ -56,6 +103,16 @@ function createApp(fetchImpl) {
     cancelAll: () => { notifyCalls.push({ type: 'cancelAll' }); return Promise.resolve(); },
     getPermission: () => { notifyCalls.push({ type: 'getPermission' }); return Promise.resolve('default'); }
   };
+
+  // jsdom не даёт DataTransfer — минимальный мок для drag-and-drop календаря
+  if (!window.DataTransfer) {
+    window.DataTransfer = class DataTransfer {
+      constructor() { this._data = {}; this.effectAllowed = 'all'; this.dropEffect = 'none'; }
+      setData(type, value) { this._data[String(type)] = String(value); }
+      getData(type) { return this._data[String(type)] || ''; }
+      clearData(type) { if (type == null) this._data = {}; else delete this._data[String(type)]; }
+    };
+  }
 
   const calls = [];
   const fetchMock = fetchImpl || (async () => { throw new Error('fetch не замокан в этом тесте'); });
@@ -82,6 +139,7 @@ function createApp(fetchImpl) {
     clearInterval: () => {},
     URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
     Blob: SpyBlob,
+    DataTransfer: window.DataTransfer,
     Date, JSON, Math, Object, Array, String, Number, Boolean, RegExp, Error, Set, Map, Promise,
     TextDecoder, TextEncoder, AbortController
   };

@@ -6,7 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/app.test.js tests/books.test.js tests/language.test.js tests/mastery.test.js",
+    "test": "node --test tests/app.test.js tests/books.test.js tests/language.test.js tests/mastery.test.js tests/main-core.test.js tests/ipc-contract.test.js tests/storage.test.js tests/disciplines.test.js tests/math.test.js tests/pomodoro.test.js tests/calendar.test.js tests/undo.test.js",
     "dist": "electron-builder --win nsis zip",
     "dist:nsis": "electron-builder --win nsis",
     "dist:zip": "electron-builder --win zip"
@@ -20,6 +20,7 @@
     },
     "files": [
       "main.js",
+      "main-core.js",
       "preload.js",
       "package.json",
       "renderer/**/*"
