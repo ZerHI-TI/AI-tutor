@@ -220,6 +220,12 @@ function reviewMistake(id, isCorrect, { userAnswer, feedback } = {}) {
   entry.lastAttemptAt = now;
   entry.srs = srs;
   store_mistakes.entries = entries;
+  if (typeof recordDailyCount === 'function') {
+    try { recordDailyCount('review'); } catch { /* счётчик не должен ломать повторение */ }
+  }
+  if (isCorrect && typeof questEvent === 'function') {
+    try { questEvent('srs_review', 1, { discId: entry.discId || null }); } catch { /* квесты не должны ломать повторение */ }
+  }
   return entry;
 }
 

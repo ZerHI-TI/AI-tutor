@@ -30,7 +30,18 @@ async function exportBackup() {
     pomodoroSessions: getPomodoroSessions(),
     pomodoroSettings: getPomodoroSettings(),
     pomodoroState: pomodoroGetState(),
+    pomodoro_streak: getPomodoroStreak(),
     calendarSettings: getCalendarSettings(),
+    quests: typeof getQuests === 'function' ? getQuests() : null,
+    mindmaps: getMindmaps(),
+    usageLog: typeof getUsageLog === 'function' ? getUsageLog() : [],
+    usageBudget: typeof getUsageBudget === 'function' ? getUsageBudget() : null,
+    usagePrices: typeof getUsagePrices === 'function' ? getUsagePrices() : {},
+    reviewLog: typeof getDailyLog === 'function' ? getDailyLog('review') : {},
+    cardsLog: typeof getDailyLog === 'function' ? getDailyLog('card') : {},
+    chapterLog: typeof getDailyLog === 'function' ? getDailyLog('chapter') : {},
+    langLog: typeof getDailyLog === 'function' ? getDailyLog('lang') : {},
+    dashboardEveningSummary: typeof getEveningSummaryDate === 'function' ? getEveningSummaryDate() : '',
     api: { baseUrl: settings.baseUrl, model: settings.model, roles } // ключ API не экспортируется
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -74,9 +85,72 @@ async function importBackup(data) {
       localStorage.setItem('api_roles', JSON.stringify(data.api.roles));
     }
   }
+  if (typeof saveDailyLog === 'function') {
+    saveDailyLog('review', isPlainObject(data.reviewLog) ? data.reviewLog : {});
+    saveDailyLog('card', isPlainObject(data.cardsLog) ? data.cardsLog : {});
+    saveDailyLog('chapter', isPlainObject(data.chapterLog) ? data.chapterLog : {});
+    saveDailyLog('lang', isPlainObject(data.langLog) ? data.langLog : {});
+  }
+  if (typeof safeSet === 'function') {
+    const evening = typeof data.dashboardEveningSummary === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dashboardEveningSummary)
+      ? data.dashboardEveningSummary
+      : '';
+    safeSet(DASHBOARD_EVENING_KEY, evening);
+  }
   if (typeof applyPomodoroImport === 'function') applyPomodoroImport(data);
+  if (typeof applyUsageImport === 'function') applyUsageImport(data);
+  if (typeof importQuests === 'function') importQuests(data.quests);
   if (isPlainObject(data.calendarSettings) && typeof setCalendarSettings === 'function') {
     setCalendarSettings(data.calendarSettings);
+  }
+  if (typeof store_mindmaps !== 'undefined') {
+    const imported = {};
+    const limit = typeof MINDMAPS_LIMIT === 'number' ? MINDMAPS_LIMIT : 200;
+    if (isPlainObject(data.mindmaps)) {
+      const entries = Object.entries(data.mindmaps)
+        .filter(([key, entry]) => !!key && isPlainObject(entry))
+        .sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0))
+        .slice(0, limit);
+      for (const [key, entry] of entries) {
+        const copy = { ...entry };
+        copy.ts = Number.isFinite(+copy.ts) ? +copy.ts : 0;
+        copy.title = typeof copy.title === 'string' ? copy.title : '';
+        copy.source = copy.source === 'chapter' || copy.source === 'stage' ? copy.source : '';
+        copy.truncated = !!copy.truncated;
+        copy.notes = isPlainObject(copy.notes) ? copy.notes : {};
+        const raw = typeof copy.mermaid === 'string' ? copy.mermaid : '';
+        if (!raw.trim()) {
+          copy.mermaid = '';
+          copy.broken = true;
+          imported[key] = copy;
+          continue;
+        }
+        let validation = null;
+        if (typeof validateMindmap === 'function' && typeof getMermaid === 'function' && getMermaid()) {
+          try { validation = await validateMindmap(raw, { rootLabel: copy.title }); } catch { validation = { ok: false }; }
+        }
+        if (validation) {
+          if (validation.ok) {
+            copy.mermaid = typeof mindmapStripNotes === 'function' ? mindmapStripNotes(validation.source) : validation.source;
+            const notes = typeof extractMindmapNotes === 'function' ? extractMindmapNotes(validation.source) : {};
+            if (Object.keys(notes).length) copy.notes = notes;
+            delete copy.broken;
+          } else {
+            copy.mermaid = raw;
+            copy.broken = true;
+          }
+        } else {
+          copy.mermaid = typeof mindmapStripNotes === 'function' ? mindmapStripNotes(raw) : raw;
+          if (!Object.keys(copy.notes).length && typeof extractMindmapNotes === 'function') {
+            copy.notes = extractMindmapNotes(raw);
+          }
+        }
+        imported[key] = copy;
+      }
+    }
+    if (!store_mindmaps.replace(imported)) {
+      throw new Error('Не удалось сохранить карты понятий: локальное хранилище переполнено.');
+    }
   }
   if (typeof Undo !== 'undefined') {
     Undo.clear();

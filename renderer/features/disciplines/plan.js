@@ -59,6 +59,8 @@ function renderPlanTab(root, d) {
   const rebuildBtn = el(`<button class="btn small danger"><span class="icon" data-icon="trash"></span>Удалить план</button>`);
   rebuildBtn.addEventListener('click', () => {
     showConfirmModal('Удалить план?', 'План и прогресс по нему будут удалены. Журнал сохранится.', () => {
+      if (typeof mindmapDeleteForPrefix === 'function') mindmapDeleteForPrefix(`disc:${d.id}:`);
+      if (typeof mindmapForgetStage === 'function') mindmapForgetStage(d.id);
       d.plan = null;
       d.exam = null;
       saveDiscipline(d);
@@ -73,6 +75,7 @@ function renderPlanTab(root, d) {
 
   const today = Date.now();
   plan.items.forEach((item, idx) => root.appendChild(renderStage(d, item, idx, today)));
+  if (typeof consumePendingStageOpen === 'function') consumePendingStageOpen(d, root);
   renderJournalBlock(root, d);
 }
 
@@ -105,13 +108,16 @@ function deleteStage(discId, stageId) {
   const index = d.plan.items.findIndex(it => it.id === stageId);
   if (index < 0) return false;
   const item = d.plan.items[index];
+  const mapKey = `disc:${discId}:${stageId}`;
+  const mindmaps = typeof mindmapTakeKeys === 'function' ? mindmapTakeKeys([mapKey]) : {};
+  if (typeof mindmapForgetStage === 'function') mindmapForgetStage(discId, stageId);
   if (typeof Undo !== 'undefined') {
     let snapshot;
     try { snapshot = JSON.parse(JSON.stringify(item)); } catch { snapshot = item; }
     Undo.push({
       kind: 'stage.delete',
       label: `Этап «${item.title}»`,
-      payload: { discId, stage: snapshot, index }
+      payload: { discId, stage: snapshot, index, mindmaps }
     });
   }
   d.plan.items.splice(index, 1);
@@ -138,13 +144,14 @@ async function generatePlan(d, form) {
     const rawItems = validatePlanItems(data);
     if (!rawItems.length) throw new Error('Модель вернула план без корректных этапов. Попробуйте ещё раз.');
     const now = Date.now();
+    const planStamp = now.toString(36) + '_' + Math.random().toString(36).slice(2, 6);
     let prevDays = 0;
     const items = rawItems.map((it, i) => {
       const minDay = i === 0 ? 1 : prevDays + 1;
       const days = Math.min(Math.max(it.days, minDay), Math.max(minDay, daysTotal));
       prevDays = days;
       return {
-        id: 'item_' + i,
+        id: `item_${planStamp}_${i}`,
         title: it.title,
         description: it.description,
         dueDate: now + days * 86400000,
@@ -160,6 +167,8 @@ async function generatePlan(d, form) {
     items.forEach((it, i) => {
       it.unlockDate = i === 0 ? 0 : stageUnlockDate({ plan: { items } }, it);
     });
+    if (typeof mindmapDeleteForPrefix === 'function') mindmapDeleteForPrefix(`disc:${d.id}:`);
+    if (typeof mindmapForgetStage === 'function') mindmapForgetStage(d.id);
     d.plan = {
       goal, deadline, hoursPerDay: hours, createdAt: now,
       summary: asStr(data.summary),
@@ -191,6 +200,7 @@ if (typeof Undo !== 'undefined') {
     d.plan.items.splice(idx, 0, copy);
     recomputeStageUnlockChain(d);
     saveDiscipline(d);
+    if (p.mindmaps && typeof mindmapRestore === 'function') mindmapRestore(p.mindmaps);
     return true;
   });
 }

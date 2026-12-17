@@ -148,6 +148,7 @@ function renderStructureEditor(root) {
     };
     try {
       await bookTextStore.set('book_' + book.id, {
+        chapterIds: book.chapters.map(c => c.id),
         chapters: pb.chapters.map(c => ({ text: c.text, sections: (c.sections || []).map(s => ({ text: s.text })) }))
       });
       if (pb.pdfData) {

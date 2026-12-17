@@ -90,6 +90,9 @@ function renderDiscSettingsTab(root, d) {
       if (mistakes.length) {
         try { related.mistakes = JSON.parse(JSON.stringify(mistakes)); } catch { /* пропускаем */ }
       }
+      const mindmaps = typeof mindmapTakeForPrefix === 'function' ? mindmapTakeForPrefix(`disc:${d.id}:`) : {};
+      if (Object.keys(mindmaps).length) related.mindmaps = mindmaps;
+      if (typeof mindmapForgetStage === 'function') mindmapForgetStage(d.id);
       if (typeof Undo !== 'undefined') {
         let snapshot;
         try { snapshot = JSON.parse(JSON.stringify(d)); } catch { snapshot = d; }
@@ -150,6 +153,9 @@ if (typeof Undo !== 'undefined') {
         if (added.length) {
           store_mistakes.entries = entries.concat(JSON.parse(JSON.stringify(added)));
         }
+      }
+      if (related.mindmaps && typeof mindmapRestore === 'function') {
+        mindmapRestore(related.mindmaps);
       }
     }
     return true;

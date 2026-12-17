@@ -207,6 +207,12 @@ function renderProject() {
 
       // 3. Чат по шагу
       detail.appendChild(el('<div class="disc-meta" style="margin:12px 0 4px">Вопросы по этому шагу</div>'));
+      const stepMem = chatMemoryChat(st, 'chat', { save: () => saveProject(p) });
+      if (stepMem.messages.length > CHAT_KEEP_RECENT) {
+        const stepTools = el('<div class="chat-toolbar"></div>');
+        stepTools.appendChild(chatMemoryToolbarButton(stepMem, () => renderProject()));
+        detail.appendChild(stepTools);
+      }
       const stepBox = el('<div class="chat-messages" style="max-height:28vh"></div>');
       const addStepMsg = (text, who) => {
         const m = el(`<div class="msg ${who}${who === 'ai' ? ' markdown' : ''}"></div>`);
@@ -215,8 +221,12 @@ function renderProject() {
         stepBox.scrollTop = stepBox.scrollHeight;
         return m;
       };
-      for (const m of st.chat) addStepMsg(m.content, m.role === 'user' ? 'user' : 'ai');
+      const stepSummaryEl = chatSummaryBanner(stepMem);
+      if (stepSummaryEl) stepBox.appendChild(stepSummaryEl);
+      for (const m of chatMemoryVisibleMessages(stepMem)) addStepMsg(m.content, m.role === 'user' ? 'user' : 'ai');
       detail.appendChild(stepBox);
+      const stepBudgetBanner = chatBudgetBanner();
+      if (stepBudgetBanner) detail.appendChild(stepBudgetBanner);
       const stepRow = el(`<div class="chat-input-row">
         <input type="text" placeholder="Вопрос по шагу «${escapeHtml(truncateText(st.title, 30))}»..." data-chat-input>
         <button type="button" class="btn small primary" data-chat-send>Отправить</button>
@@ -238,14 +248,16 @@ function renderProject() {
           ? '\nВАЖНО: режим наставника. НЕ пиши готовый код — только идеи, подход, объяснения и наводящие вопросы.'
           : '\nМожешь приводить примеры кода с объяснениями.';
         try {
+          const { promptMessages } = await chatMemoryPrepare(stepMem);
           const reply = await callAI([
             { role: 'system', content: sys },
-            ...st.chat.slice(-20)
+            ...promptMessages
           ], { role: 'chat', onChunk: part => { thinking.innerHTML = md(part); stepBox.scrollTop = stepBox.scrollHeight; } });
           thinking.innerHTML = md(reply);
           st.chat.push({ role: 'assistant', content: reply });
-          st.chat = st.chat.slice(-60);
+          chatMemoryTrim(stepMem, 60);
           saveProject(p);
+          chatMemoryWarm(stepMem);
         } catch (e) { thinking.textContent = 'Ошибка: ' + e.message; }
         stepBox.scrollTop = stepBox.scrollHeight;
       });
@@ -259,6 +271,12 @@ function renderProject() {
   // Чат ментора по проекту — на всю оставшуюся высоту экрана
   const chatBlock = el('<div class="dash-block project-chat-fill" style="margin-top:20px"><div class="dash-block-title"><span class="icon" data-icon="chat"></span>Чат ментора</div></div>');
   root.appendChild(chatBlock);
+  const mem = chatMemoryChat(p, 'chat', { save: () => saveProject(p) });
+  if (mem.messages.length > CHAT_KEEP_RECENT) {
+    const mentorTools = el('<div class="chat-toolbar"></div>');
+    mentorTools.appendChild(chatMemoryToolbarButton(mem, () => renderProject()));
+    chatBlock.appendChild(mentorTools);
+  }
   const box = el('<div class="chat-messages"></div>');
   const addMsg = (text, who) => {
     const m = el(`<div class="msg ${who}${who === 'ai' ? ' markdown' : ''}"></div>`);
@@ -267,14 +285,18 @@ function renderProject() {
     box.scrollTop = box.scrollHeight;
     return m;
   };
-  for (const m of p.chat) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
-  if (!p.chat.length) addMsg('Задавайте вопросы по проекту — помогу с любым шагом.', 'ai');
+  const mentorSummaryEl = chatSummaryBanner(mem);
+  if (mentorSummaryEl) box.appendChild(mentorSummaryEl);
+  for (const m of chatMemoryVisibleMessages(mem)) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
+  if (!mem.messages.length) addMsg('Задавайте вопросы по проекту — помогу с любым шагом.', 'ai');
   chatBlock.appendChild(box);
 
   const row = el(`<div class="chat-input-row">
     <input id="pj-chat-input" type="text" placeholder="Вопрос по проекту..." data-chat-input>
     <button id="pj-chat-send" class="btn primary" data-chat-send><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
+  const mentorBudgetBanner = chatBudgetBanner();
+  if (mentorBudgetBanner) chatBlock.appendChild(mentorBudgetBanner);
   chatBlock.appendChild(row);
 
   const input = row.querySelector('#pj-chat-input');
@@ -292,14 +314,16 @@ function renderProject() {
       ? '\nВАЖНО: режим наставника. НЕ пиши готовый код. Объясняй идеи, подход, алгоритм словами, направляй вопросами и подсказками. Можешь описывать структуру решения, но не давай готовых фрагментов кода — пусть ученик напишет сам.'
       : '\nМожешь приводить примеры кода, но объясняй их и подталкивай ученика самостоятельно разбираться.';
     try {
+      const { promptMessages } = await chatMemoryPrepare(mem);
       const reply = await callAI([
         { role: 'system', content: sys },
-        ...p.chat.slice(-20)
+        ...promptMessages
       ], { role: 'chat', onChunk: partial => { thinking.innerHTML = md(partial); box.scrollTop = box.scrollHeight; } });
       thinking.innerHTML = md(reply);
       p.chat.push({ role: 'assistant', content: reply });
-      p.chat = p.chat.slice(-60);
+      chatMemoryTrim(mem, 60);
       saveProject(p);
+      chatMemoryWarm(mem);
     } catch (e) { thinking.textContent = 'Ошибка: ' + e.message; }
     box.scrollTop = box.scrollHeight;
   }

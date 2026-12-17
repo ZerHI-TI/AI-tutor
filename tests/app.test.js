@@ -869,6 +869,7 @@ test('флешкарты: повторное открытие — без зап�
   const stage = stageEl(document);
   await app.openLessonStep(fresh, fresh.plan.items[0], 'cards', stage);
   stage.querySelectorAll('.flashcard')[0].click();
+  assert.strictEqual(app.getCardsToday(), 1, 'просмотр карточки учитывается в дневном счётчике');
   const callsAfterFirst = calls;
 
   const reopened = app.getDiscipline(d.id);
@@ -1469,8 +1470,8 @@ test('checkOverduePenalties: списывает 15 XP из общего опыт
   assert.ok(app.getDiscipline(d.id).plan.items[0].overduePenalized);
   assert.match(app.getAch().events[0].text, /−15 XP из общего опыта/);
 
-  // повторная проверка не штрафует тот же этап повторно
-  assert.strictEqual(app.checkOverduePenalties(), 0);
+  // повторная проверка не меняет XP: штраф — пересчёт, а не накопление
+  assert.strictEqual(app.checkOverduePenalties(), 1);
   assert.strictEqual(app.totalXP(), 10);
 });
 
@@ -1483,8 +1484,8 @@ test('checkOverduePenalties: работает без сгенерированн�
   app.saveDiscipline(d);
 
   assert.strictEqual(app.checkOverduePenalties(), 2);
-  assert.strictEqual(app.totalXP(), 0); // 25 - 30 = -5 → обрезается до 0
-  assert.strictEqual(app.getAch().xpPenalty, 25);
+  assert.strictEqual(app.totalXP(), 0); // 25 - 30 → обрезается до 0
+  assert.strictEqual(app.getAch().xpPenalty, 30);
 });
 
 test('renderProfile: рендерится без данных и с ачивками', () => {
@@ -2442,4 +2443,270 @@ test('горячие клавиши: окно помощи и подсказки
   const d = makeDiscipline(app, 1);
   app.navigate('discipline', d.id, 'chat');
   assert.strictEqual(document.querySelector('[data-chat-send]').title, 'Отправить (Ctrl+Shift+Enter)');
+});
+
+test('расход ИИ: карточка дашборда, секция настроек и команда палитры', () => {
+  const { app, document } = createApp();
+  app.navigate('dashboard');
+  let root = document.getElementById('view-dashboard');
+  assert.strictEqual(root.querySelector('.usage-card'), null);
+
+  app.recordUsage({ role: 'chat', model: 'gpt-4o-mini', promptTokens: 1000, completionTokens: 500, totalTokens: 1500 });
+  app.saveUsageBudget({ dayTokens: 3000, action: 'warn' });
+  app.renderDashboard();
+  const card = root.querySelector('.usage-card');
+  assert.ok(card);
+  assert.match(card.textContent, /Расход ИИ/);
+  assert.match(card.textContent, /1[\s\u00a0]?500|1,5k/);
+  assert.ok(card.innerHTML.includes('width:50%'));
+
+  card.click();
+  assert.strictEqual(document.getElementById('view-settings').classList.contains('active'), true);
+  assert.ok(document.getElementById('usage-day-tokens'));
+  assert.strictEqual(document.getElementById('usage-day-tokens').value, '3000');
+  assert.strictEqual(document.getElementById('usage-action').value, 'warn');
+  assert.ok(document.querySelector('.usage-table'));
+  assert.ok(document.getElementById('usage-reset'));
+  assert.ok(document.getElementById('usage-prices-save'));
+
+  const ids = app.buildCommands().map(c => c.id);
+  assert.ok(ids.includes('action:chat-summarize'));
+  assert.ok(app.filterCommands('сжать историю').some(c => c.id === 'action:chat-summarize'));
+});
+
+/* ============ Дашборд: «Сделай сейчас», «Победы дня», «Вечерний итог» ============ */
+function dashDayKey(ts) {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function createDashApp(extraStorage = {}) {
+  const today = dashDayKey(Date.now());
+  return createApp(undefined, {
+    localStorage: { dashboard_evening_summary: today, ...extraStorage }
+  });
+}
+
+test('dashboard: «Сделай сейчас» ранжирует SRS → этап на сегодня → шаг', () => {
+  const { app, sandbox } = createDashApp();
+  const now = new Date(2026, 0, 15, 19, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  sandbox.pomodoroNow = () => now;
+
+  const d = makeDiscipline(app, 3);
+  const fresh = app.getDiscipline(d.id);
+  fresh.settings.lockStages = false;
+  fresh.plan.items.forEach((item, i) => { item.dueDate = now + i * 86400000; item.status = 'pending'; item.completedAt = null; });
+  app.saveDiscipline(fresh);
+  app.store_mistakes.entries = [{
+    id: 'm_dash', topic: 'Алгебра', normTopic: 'алгебра', qNorm: 'q', resolvedAt: null,
+    srs: { stage: 0, reps: 0, dueAt: now - 1000 }
+  }];
+
+  const actions = app.buildNowActions(now);
+  assert.strictEqual(actions.map(a => a.id).join(','), 'srs,stage-due,stage-step');
+  assert.match(actions[0].text, /Повторить: Алгебра/);
+  assert.match(actions[1].text, /срок сегодня/);
+  assert.match(actions[2].text, /шаг «Материал»/);
+  assert.strictEqual(actions.length, 3);
+});
+
+test('dashboard: без SRS первым идёт этап, этап не дублируется шагом', () => {
+  const { app, sandbox } = createDashApp();
+  const now = new Date(2026, 0, 16, 12, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  sandbox.pomodoroNow = () => now;
+
+  const d = makeDiscipline(app, 2);
+  const fresh = app.getDiscipline(d.id);
+  fresh.settings.lockStages = false;
+  fresh.plan.items[0].dueDate = now;
+  fresh.plan.items[1].dueDate = now + 86400000;
+  app.saveDiscipline(fresh);
+  app.store_mistakes.entries = [];
+
+  const actions = app.buildNowActions(now);
+  assert.strictEqual(actions[0].id, 'stage-due');
+  assert.strictEqual(actions.filter(a => a.id === 'stage-step').length, 1);
+  assert.ok(!/Тема 1/.test(actions.find(a => a.id === 'stage-step').text), 'этап со сроком сегодня не повторяется');
+  assert.ok(actions.length <= 3);
+});
+
+test('dashboard: пустые источники — карточка «Сделай сейчас» не рендерится', () => {
+  const { app, sandbox, document, window } = createDashApp();
+  const now = new Date(2026, 0, 17, 12, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  sandbox.pomodoroNow = () => now;
+  window.localStorage.setItem('pomodoro_settings', JSON.stringify({ dailyGoalSessions: 1 }));
+  window.localStorage.setItem('pomodoro_sessions', JSON.stringify([{
+    id: 's_done', mode: 'focus', startedAt: now - 25 * 60000, endedAt: now,
+    plannedSec: 1500, actualSec: 1500, completed: true, interruptions: 0
+  }]));
+
+  assert.strictEqual(app.buildNowActions(now).length, 0);
+  app.renderDashboard();
+  assert.ok(!document.getElementById('view-dashboard').textContent.includes('Сделай сейчас'));
+  const emptyWins = app.renderWinsCard({ stages: 0, cards: 0, reviews: 0, focusMin: 0, empty: true });
+  assert.match(emptyWins.textContent, /День только начинается/);
+});
+
+test('dashboard: «Победы дня» показывает счётчики и тост при переходе 0 → >0', () => {
+  const { app, sandbox, document } = createDashApp();
+  const now = new Date(2026, 0, 18, 12, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  sandbox.pomodoroNow = () => now;
+
+  app.renderDashboard(); // базовый снимок нулей
+  app.recordDailyCount('card', 1);
+  app.renderDashboard();
+
+  const root = document.getElementById('view-dashboard');
+  assert.match(root.textContent, /Победы дня/);
+  assert.match(root.textContent, /Карточки:\s*1/);
+  assert.match(document.body.textContent, /Победа: карточки/);
+  assert.strictEqual((document.body.textContent.match(/Победа: карточки/g) || []).length, 1, 'тост один раз за день');
+
+  app.renderDashboard();
+  assert.strictEqual((document.body.textContent.match(/Победа: карточки/g) || []).length, 1);
+});
+
+test('dashboard: вечерний итог до 18:00 не показывается, после 18:00 — один раз', () => {
+  const { app, sandbox, document, window } = createDashApp();
+  const morning = new Date(2026, 0, 19, 10, 0, 0).getTime();
+  sandbox.calendarToday = () => morning;
+  app.renderDashboard();
+  assert.ok(!document.getElementById('dashboard-evening-inline'));
+
+  const evening = new Date(2026, 0, 19, 19, 0, 0).getTime();
+  sandbox.calendarToday = () => evening;
+  window.localStorage.removeItem('dashboard_evening_summary');
+  app.renderDashboard();
+  const card = document.getElementById('dashboard-evening-inline');
+  assert.ok(card, 'итог показан после 18:00');
+  assert.match(card.textContent, /Сегодня: 0 этапов/);
+
+  card.querySelector('[data-evening-close]').click();
+  assert.strictEqual(app.getEveningSummaryDate(), '2026-01-19');
+  app.renderDashboard();
+  assert.ok(!document.getElementById('dashboard-evening-inline'), 'повторно в тот же день не показывается');
+});
+
+test('dashboard: ручная кнопка «Итог дня» работает всегда и не меняет флаг', () => {
+  const { app, sandbox, document, window } = createDashApp();
+  const now = new Date(2026, 0, 20, 10, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  const before = window.localStorage.getItem('dashboard_evening_summary');
+  app.renderDashboard();
+  document.getElementById('dash-evening-btn').click();
+  const overlay = document.querySelector('.modal-overlay');
+  assert.ok(overlay);
+  assert.match(overlay.textContent, /Итог дня/);
+  overlay.querySelector('[data-evening-close]').click();
+  assert.ok(!document.querySelector('.modal-overlay'));
+  assert.strictEqual(window.localStorage.getItem('dashboard_evening_summary'), before);
+});
+
+test('dashboard: «Завтра» выбирает ошибку, затем этап, затем свободный день', () => {
+  const { app, sandbox } = createDashApp();
+  const now = new Date(2026, 0, 21, 19, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  app.store_mistakes.entries = [{
+    id: 'm_tomorrow', topic: 'Пределы', normTopic: 'пределы', qNorm: 'q', resolvedAt: null,
+    srs: { stage: 0, reps: 0, dueAt: new Date(2026, 0, 22, 10, 0, 0).getTime() }
+  }];
+  assert.match(app.getEveningSummary(now).tomorrowText, /повторение по теме «Пределы»/);
+
+  app.store_mistakes.entries = [];
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  fresh.plan.items[0].dueDate = new Date(2026, 0, 23, 12, 0, 0).getTime();
+  app.saveDiscipline(fresh);
+  assert.match(app.getEveningSummary(now).tomorrowText, /этап «Тема 1»/);
+
+  fresh.plan.items[0].status = 'done';
+  fresh.plan.items[0].completedAt = now;
+  app.saveDiscipline(fresh);
+  assert.match(app.getEveningSummary(now).tomorrowText, /свободный день/);
+});test('празднование: этап закрыт — тост и конфетти, reduced-motion и исключения не ломают', () => {
+  const { app, window, document } = createDashApp();
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  const item = fresh.plan.items[0];
+  item.status = 'done';
+  item.score = '1/1';
+  item.attempts = 1;
+  item.completedAt = Date.now();
+  app.saveDiscipline(fresh);
+
+  app.onStageCompleted(fresh, item);
+  assert.match(document.body.textContent, /Этап закрыт!/);
+  assert.strictEqual(document.querySelectorAll('.confetti-piece').length, 24);
+
+  window.matchMedia = () => ({ matches: true });
+  const before = document.querySelectorAll('.confetti-layer').length;
+  app.fireConfetti();
+  assert.strictEqual(document.querySelectorAll('.confetti-layer').length, before, 'reduced-motion отключает частицы');
+
+  window.matchMedia = () => { throw new Error('matchMedia сломан'); };
+  assert.doesNotThrow(() => app.onStageCompleted(fresh, item));
+});
+
+test('бэкап: дневные логи и флаг итога экспортируются и импортируются', async () => {
+  const { app, sandbox, window, blobs } = createDashApp();
+  const now = new Date(2026, 0, 24, 12, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  app.recordDailyCount('review', 2);
+  app.recordDailyCount('card', 3);
+  app.markEveningSummaryShown('2026-01-24');
+
+  await app.exportBackup();
+  const backup = JSON.parse(await blobs[blobs.length - 1].text());
+  assert.deepStrictEqual(backup.reviewLog, { '2026-01-24': 2 });
+  assert.deepStrictEqual(backup.cardsLog, { '2026-01-24': 3 });
+  assert.strictEqual(backup.dashboardEveningSummary, '2026-01-24');
+
+  const fresh = createDashApp();
+  fresh.sandbox.calendarToday = () => now;
+  await fresh.app.importBackup(backup);
+  assert.strictEqual(fresh.app.getReviewsToday(), 2);
+  assert.strictEqual(fresh.app.getCardsToday(), 3);
+  assert.strictEqual(fresh.app.getEveningSummaryDate(), '2026-01-24');
+
+  const oldBackup = { ...backup };
+  delete oldBackup.reviewLog;
+  delete oldBackup.cardsLog;
+  delete oldBackup.dashboardEveningSummary;
+  await fresh.app.importBackup(oldBackup);
+  assert.strictEqual(JSON.stringify(fresh.app.getDailyLog('review')), '{}');
+  assert.strictEqual(JSON.stringify(fresh.app.getDailyLog('card')), '{}');
+  assert.strictEqual(fresh.app.getEveningSummaryDate(), '');
+  assert.strictEqual(fresh.window.localStorage.getItem('review_log'), '{}');
+});
+
+test('бэкап: битый JSON дневных логов не ломает геттеры', () => {
+  const { app, window } = createDashApp();
+  window.localStorage.setItem('review_log', '{битый');
+  window.localStorage.setItem('cards_log', 'не json');
+  assert.strictEqual(JSON.stringify(app.getDailyLog('review')), '{}');
+  assert.strictEqual(app.getReviewsToday(), 0);
+  assert.strictEqual(app.getCardsToday(), 0);
+  assert.strictEqual(JSON.stringify(app.sanitizeDailyLog(null)), '{}');
+});
+test('dashboard: клик по шагу открывает нужный этап и шаг после перехода', () => {
+  const { app, sandbox, document } = createDashApp();
+  const now = new Date(2026, 0, 25, 12, 0, 0).getTime();
+  sandbox.calendarToday = () => now;
+  const d = makeDiscipline(app, 1);
+  const fresh = app.getDiscipline(d.id);
+  fresh.settings.lockStages = false;
+  fresh.plan.items[0].lesson = { material: true, tasks: true, cards: false };
+  fresh.plan.items[0].cardsData = [{ front: 'Вопрос', back: 'Ответ' }];
+  app.saveDiscipline(fresh);
+
+  app.requestStageOpen(d.id, fresh.plan.items[0].id, 'cards');
+  app.navigate('discipline', d.id, 'plan');
+  const stage = document.querySelector('[data-stage-id="item_0"]');
+  assert.ok(stage);
+  assert.ok(!stage.querySelector('.lesson-workspace').classList.contains('hidden'));
+  assert.strictEqual(stage.querySelectorAll('.flashcard').length, 1);
 });

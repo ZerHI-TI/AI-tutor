@@ -78,9 +78,13 @@ function renderBook() {
         <div class="chapter-title">${escapeHtml(ch.title)}</div>
         <div class="disc-meta" style="margin:0">${ch.sections.length ? 'разделов: ' + ch.sections.length + ' · ' : ''}${ch.status === 'done' ? 'закрыта' : 'не закрыта'}${best}</div>
       </div>
+      <button class="btn small chapter-mindmap" title="Карта понятий"><span class="icon" data-icon="mindmap"></span>Карта понятий</button>
       <button class="btn small primary chapter-open">Читать</button>
     </div>`);
     row.querySelector('.chapter-open').addEventListener('click', () => navigate('book', null, 'plan', book.id, ch.id));
+    row.querySelector('.chapter-mindmap').addEventListener('click', () => {
+      if (typeof openMindmap === 'function') openMindmap('chapter', { bookId: book.id, chapterId: ch.id });
+    });
     chBlock.appendChild(row);
   });
   root.appendChild(chBlock);

@@ -374,3 +374,30 @@ test('extractPageImages: закрывает ImageBitmap после отрисо�
     window.HTMLCanvasElement.prototype.toDataURL = origToDataURL;
   }
 });
+
+
+test('books: активный чат книги доступен для сжатия истории', async () => {
+  const requests = [];
+  const fetchMock = async (url, init) => {
+    requests.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'Сводка книги' } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+      text: async () => 'Сводка книги'
+    };
+  };
+  const { app } = createApp(fetchMock);
+  const messages = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'book message ' + i }));
+  makeBook(app, { chat: messages });
+  app.navigate('book', null, 'plan', 'b_test');
+  const target = app.getActiveSummaryTarget();
+  assert.ok(target);
+  assert.match(target.label, /книги/);
+  const res = await app.chatMemorySummarizeNow(target.chat);
+  assert.strictEqual(res.changed, true);
+  const saved = app.getBook('b_test');
+  assert.strictEqual(saved.chatSummary.text, 'Сводка книги');
+  assert.strictEqual(saved.chatSummary.upTo, 23);
+  assert.strictEqual(requests.length, 1);
+  assert.ok(requests[0].messages[1].content.includes('book message 0'));
+});

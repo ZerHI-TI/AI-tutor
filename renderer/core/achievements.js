@@ -10,8 +10,28 @@ const RANKS = [
   { min: 1500, name: 'Мастер' },
   { min: 3000, name: 'Гуру' }
 ];
+/* Ступени ранга тематической ачивки дисциплины: пороги берутся из THEME_LEVEL_XP,
+   чтобы не заводить второй источник истины. Уровень 0 — «Без ранга» (в LEVEL_NAMES он «—»).
+   genitive — форма для фраз «до «Мастера»». */
+const DISCIPLINE_RANK_GENITIVE = ['без ранга', 'Новичка', 'Среднего', 'Профессионала'];
+const DISCIPLINE_RANKS = THEME_LEVEL_XP.map((xp, level) => ({
+  level,
+  title: level === 0 ? 'Без ранга' : LEVEL_NAMES[level],
+  genitive: DISCIPLINE_RANK_GENITIVE[level],
+  xp
+}));
+const DISCIPLINE_SOURCE_HINTS = {
+  course: 'Уроки и тесты',
+  quest: 'Задания-квесты',
+  practice: 'Практика вне плана',
+  project: 'Проекты'
+};
 
-/* Каталог обычных (разовых) ачивок. secret — скрытые, показываются как «???» до получения */
+/* Каталог обычных ачивок. secret — скрытые, показываются как «???» до получения;
+   hint — подсказка-загадка вместо условия для секретных.
+   counter — ключ счётчика в getAch().counters, threshold — порог получения.
+   Порог задаётся только у счётчиковых ачивок: он же используется для разблокировки
+   (checkCounterAchievements) и для прогресс-шкал, чтобы не дублировать числа. */
 const GENERIC_ACHIEVEMENTS = [
   { id: 'first_disc', icon: 'book', name: 'Первый шаг', desc: 'Создать первую дисциплину' },
   { id: 'first_plan', icon: 'calendar', name: 'Маршрут построен', desc: 'Составить план обучения' },
@@ -19,48 +39,102 @@ const GENERIC_ACHIEVEMENTS = [
   { id: 'steady_rhythm', icon: 'check', name: 'Ровный ритм', desc: 'Закрыть все этапы завершившейся недели' },
   { id: 'first_stage', icon: 'check', name: 'Первый этап', desc: 'Закрыть первый этап плана' },
   { id: 'first_exam', icon: 'award', name: 'Дипломированный', desc: 'Сдать итоговый экзамен по дисциплине' },
-  { id: 'exams_3', icon: 'award', name: 'Коллекционер дипломов', desc: 'Сдать итоговые экзамены по 3 дисциплинам' },
+  { id: 'exams_3', icon: 'award', name: 'Коллекционер дипломов', desc: 'Сдать итоговые экзамены по 3 дисциплинам', counter: 'examsPassed', threshold: 3 },
   { id: 'perfect_stage', icon: 'target', name: 'Перфекционист', desc: 'Закрыть этап на 100% с первой попытки' },
   { id: 'plan_half', icon: 'activity', name: 'Экватор', desc: 'Закрыть половину этапов одной дисциплины' },
-  { id: 'stages_10', icon: 'check', name: 'Десятка', desc: 'Закрыть 10 этапов суммарно' },
-  { id: 'stages_25', icon: 'check', name: 'Марафонец', desc: 'Закрыть 25 этапов суммарно' },
+  { id: 'stages_10', icon: 'check', name: 'Десятка', desc: 'Закрыть 10 этапов суммарно', counter: 'stagesCompleted', threshold: 10 },
+  { id: 'stages_25', icon: 'check', name: 'Марафонец', desc: 'Закрыть 25 этапов суммарно', counter: 'stagesCompleted', threshold: 25 },
   { id: 'discs_3', icon: 'layers', name: 'Многопрофильный', desc: 'Создать 3 дисциплины' },
-  { id: 'materials_10', icon: 'book', name: 'Библиотекарь', desc: 'Изучить 10 сгенерированных конспектов' },
-  { id: 'cards_100', icon: 'layers', name: 'Карточный маг', desc: 'Повторить 100 флешкарт' },
+  { id: 'materials_10', icon: 'book', name: 'Библиотекарь', desc: 'Изучить 10 сгенерированных конспектов', counter: 'materials', threshold: 10 },
+  { id: 'cards_100', icon: 'layers', name: 'Карточный маг', desc: 'Повторить 100 флешкарт', counter: 'cardsReviewed', threshold: 100 },
   { id: 'streak_3', icon: 'flame', name: 'Разгон', desc: 'Заниматься 3 дня подряд' },
   { id: 'streak_7', icon: 'flame', name: 'Неделя огня', desc: 'Заниматься 7 дней подряд' },
   { id: 'streak_30', icon: 'flame', name: 'Месяц дисциплины', desc: 'Заниматься 30 дней подряд' },
-  { id: 'msgs_50', icon: 'chat', name: 'Диалог с наставником', desc: 'Отправить тьютору 50 сообщений' },
-  { id: 'msgs_200', icon: 'chat', name: 'Приятель тьютора', desc: 'Отправить тьютору 200 сообщений' },
-  { id: 'tasks_25', icon: 'pencil', name: 'Решала', desc: 'Получить 25 принятых ИИ ответов на задания' },
-  { id: 'tasks_100', icon: 'pencil', name: 'Гроссмейстер практики', desc: 'Получить 100 принятых ИИ ответов на задания' },
+  { id: 'msgs_50', icon: 'chat', name: 'Диалог с наставником', desc: 'Отправить тьютору 50 сообщений', counter: 'messages', threshold: 50 },
+  { id: 'msgs_200', icon: 'chat', name: 'Приятель тьютора', desc: 'Отправить тьютору 200 сообщений', counter: 'messages', threshold: 200 },
+  { id: 'tasks_25', icon: 'pencil', name: 'Решала', desc: 'Получить 25 принятых ИИ ответов на задания', counter: 'tasksAccepted', threshold: 25 },
+  { id: 'tasks_100', icon: 'pencil', name: 'Гроссмейстер практики', desc: 'Получить 100 принятых ИИ ответов на задания', counter: 'tasksAccepted', threshold: 100 },
   { id: 'first_book', icon: 'library', name: 'Читальный зал', desc: 'Добавить первую книгу в разбор' },
   { id: 'book_done', icon: 'award', name: 'Книголюб', desc: 'Полностью разобрать книгу: все главы и итоговый тест' },
-  { id: 'books_3', icon: 'library', name: 'Книжный червь', desc: 'Полностью разобрать 3 книги' },
-  { id: 'lang_first_word', icon: 'journal', name: 'Первое слово', desc: 'Добавить первое слово в языковой словарь' },
-  { id: 'lang_words_50', icon: 'layers', name: 'Собирататель', desc: 'Накопить 50 слов и оборотов в языковом словаре' },
-  { id: 'lang_words_200', icon: 'library', name: 'Лексикон', desc: 'Накопить 200 слов и оборотов в языковом словаре' },
-  { id: 'lang_review_100', icon: 'graduation', name: 'Полиглот', desc: 'Повторить 100 языковых карточек' },
-  { id: 'pomodoro_first', icon: 'clock', name: 'Первый помидор', desc: 'Завершить первую сессию фокуса' },
-  { id: 'pomodoro_flow', icon: 'flame', name: 'В потоке', desc: 'Завершить 10 сессий фокуса' },
-  { id: 'pomodoro_marathon', icon: 'target', name: 'Марафонец', desc: 'Набрать 600 минут фокуса суммарно' },
-  { id: 'pomodoro_streak', icon: 'check', name: 'Дисциплина', desc: '7 дней подряд с хотя бы одной сессией фокуса' },
-  { id: 'night_owl', icon: 'clock', name: 'Ночной студент', desc: 'Заниматься с полуночи до 5 утра', secret: true },
-  { id: 'early_bird', icon: 'flame', name: 'Ранняя пташка', desc: 'Заниматься с 5 до 7 утра', secret: true },
-  { id: 'weekend', icon: 'calendar', name: 'Выходной? Не слышал', desc: 'Заниматься и в субботу, и в воскресенье одной недели', secret: true },
-  { id: 'clicker', icon: 'target', name: 'Щёлкунчик', desc: 'Кликнуть по логотипу 100 раз', secret: true },
-  { id: 'comeback', icon: 'refresh', name: 'Возвращение', desc: 'Вернуться к занятиям после перерыва от 7 дней', secret: true }
+  { id: 'books_3', icon: 'library', name: 'Книжный червь', desc: 'Полностью разобрать 3 книги', counter: 'booksDone', threshold: 3 },
+  { id: 'lang_first_word', icon: 'journal', name: 'Первое слово', desc: 'Добавить первое слово в языковой словарь', counter: 'langWords', threshold: 1 },
+  { id: 'lang_words_50', icon: 'layers', name: 'Собирататель', desc: 'Накопить 50 слов и оборотов в языковом словаре', counter: 'langWords', threshold: 50 },
+  { id: 'lang_words_200', icon: 'library', name: 'Лексикон', desc: 'Накопить 200 слов и оборотов в языковом словаре', counter: 'langWords', threshold: 200 },
+  { id: 'lang_review_100', icon: 'graduation', name: 'Полиглот', desc: 'Повторить 100 языковых карточек', counter: 'langReviewed', threshold: 100 },
+  { id: 'pomodoro_first', icon: 'clock', name: 'Первый помидор', desc: 'Завершить первую сессию фокуса', counter: 'pomodoroSessions', threshold: 1 },
+  { id: 'pomodoro_flow', icon: 'flame', name: 'В потоке', desc: 'Завершить 10 сессий фокуса', counter: 'pomodoroSessions', threshold: 10 },
+  { id: 'pomodoro_marathon', icon: 'target', name: 'Марафонец', desc: 'Набрать 600 минут фокуса суммарно', counter: 'pomodoroFocusMin', threshold: 600 },
+  { id: 'pomodoro_streak', icon: 'check', name: 'Дисциплина', desc: '7 дней подряд с хотя бы одной сессией фокуса', counter: 'pomodoroStreak', threshold: 7 },
+  { id: 'mindmapper', icon: 'mindmap', name: 'Картограф', desc: 'Построить первую карту понятий', counter: 'mindmapsBuilt', threshold: 1 },
+  { id: 'night_owl', icon: 'clock', name: 'Ночной студент', desc: 'Заниматься с полуночи до 5 утра или начать фокус после 23:00', secret: true, hint: 'Когда город спит, а формулы — нет' },
+  { id: 'early_bird', icon: 'flame', name: 'Ранняя пташка', desc: 'Заниматься с 5 до 7 утра или закрыть этап до 07:00', secret: true, hint: 'Пока петух не встал' },
+  { id: 'weekend', icon: 'calendar', name: 'Выходной? Не слышал', desc: 'Заниматься и в субботу, и в воскресенье одной недели', secret: true, hint: 'Два дня, когда все отдыхают' },
+  { id: 'clicker', icon: 'target', name: 'Щёлкунчик', desc: 'Кликнуть по логотипу 100 раз', secret: true, hint: 'Сто щелчков по одному месту' },
+  { id: 'comeback', icon: 'refresh', name: 'Возвращение', desc: 'Вернуться к занятиям после перерыва от 7 дней', secret: true, hint: 'Неделя тишины — и снова здесь' },
+  { id: 'marathoner_day', icon: 'clock', name: 'Семь помидоров', desc: 'Завершить 7 фокус-сессий за один день', secret: true, hint: 'Семь помидоров на одной тарелке' },
+  { id: 'flawless_exam', icon: 'award', name: 'Без осечки', desc: 'Сдать итоговый экзамен на 100%', secret: true, hint: 'Экзамен без единой осечки' },
+  { id: 'comeback_stage', icon: 'refresh', name: 'Снова в бой', desc: 'Закрыть просроченный этап', secret: true, hint: 'Вернулся — и сразу в бой' },
+  { id: 'polyglot_week', icon: 'graduation', name: 'Семь дней — семь слов', desc: 'Повторять языковые карточки 7 дней подряд', secret: true, hint: 'Семь дней — семь слов' },
+  { id: 'bookworm', icon: 'book', name: 'Три главы за вечер', desc: 'Закрыть 3 главы за один день', secret: true, hint: 'Три главы за вечер' },
+  { id: 'deep_focus', icon: 'focus', name: 'Час тишины', desc: 'Провести сессию фокуса от 60 минут без пауз', secret: true, hint: 'Час без единого тика' },
+  { id: 'daily_perfect', icon: 'target', name: 'Перфекционист дня', desc: 'Закрыть оба дневных квеста' },
+  { id: 'returned', icon: 'refresh', name: 'Вернулся', desc: 'Вернуться после паузы или закрыть просроченный этап', xp: 20 }
 ];
+
+/* Подписи единиц счётчиков в трёх формах для pluralize: 1 / 2–4 / 5+ */
+const ACH_COUNTER_UNITS = {
+  langWords: ['слово', 'слова', 'слов'],
+  langReviewed: ['повторение', 'повторения', 'повторений'],
+  mindmapsBuilt: ['карта', 'карты', 'карт'],
+  pomodoroSessions: ['сессия', 'сессии', 'сессий'],
+  pomodoroFocusMin: ['минута', 'минуты', 'минут'],
+  pomodoroStreak: ['день', 'дня', 'дней'],
+  messages: ['сообщение', 'сообщения', 'сообщений'],
+  tasksAccepted: ['ответ', 'ответа', 'ответов'],
+  stagesCompleted: ['этап', 'этапа', 'этапов'],
+  materials: ['конспект', 'конспекта', 'конспектов'],
+  cardsReviewed: ['карточка', 'карточки', 'карточек'],
+  examsPassed: ['экзамен', 'экзамена', 'экзаменов'],
+  booksDone: ['книга', 'книги', 'книг']
+};
+/* С какой доли пути ачивка считается «почти готовой» */
+const ACH_ALMOST_DONE_MIN_RATIO = 0.5;
+const ACH_WARNED = new Set();
+/* Родительные формы названий — только для фраз «ещё N слов до «…»» */
+const ACH_GENITIVE_TITLES = {
+  lang_first_word: 'Первого слова',
+  lang_words_50: 'Собиратателя',
+  lang_words_200: 'Лексикона',
+  lang_review_100: 'Полиглота',
+  mindmapper: 'Картографа',
+  pomodoro_first: 'Первого помидора',
+  pomodoro_flow: 'В потоке',
+  pomodoro_marathon: 'Марафонца',
+  pomodoro_streak: 'Дисциплины',
+  msgs_50: 'Диалога с наставником',
+  msgs_200: 'Приятеля тьютора',
+  tasks_25: 'Решалы',
+  tasks_100: 'Гроссмейстера практики',
+  stages_10: 'Десятки',
+  stages_25: 'Марафонца',
+  materials_10: 'Библиотекаря',
+  cards_100: 'Карточного мага',
+  exams_3: 'Коллекционера дипломов',
+  books_3: 'Книжного червя'
+};
 
 function defaultAchState() {
   return {
     thematic: {},   // { [discId]: { themes: [{id, title, desc, itemIdxs, xp, sources, locked}], bonus: [{id, title, desc, afterStages, unlocked}], reserve, createdAt } }
     unlocked: {},   // { [achId]: timestamp }
     projectAch: [], // ачивки за завершённые проекты: [{id, name, desc, icon, ts}]
-    counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null, pomodoroSessions: 0, pomodoroFocusMin: 0, pomodoroStreak: 0 },
+    counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null, pomodoroSessions: 0, pomodoroFocusMin: 0, pomodoroStreak: 0, mindmapsBuilt: 0 },
     events: [],     // лента: [{date, text, kind}]
     lastActive: null,
-    xpPenalty: 0    // суммарный штраф XP за просроченные этапы (вычитается из общего XP)
+    xpPenalty: 0,   // пересчитываемый штраф XP за просроченные этапы (вычитается из общего XP)
+    questXp: 0,     // XP за квесты без привязки к дисциплине — общий котёл
+    returnsCount: 0,          // сколько раз пользователь возвращался после паузы / закрывал просрочку
+    overdueRecoveredCount: 0  // сколько просроченных этапов закрыто
   };
 }
 function getAch() {
@@ -71,6 +145,9 @@ function getAch() {
       const merged = { ...base, ...s, counters: { ...base.counters, ...(s.counters || {}) } };
       merged.projectAch = Array.isArray(merged.projectAch) ? merged.projectAch : [];
       merged.xpPenalty = Math.max(0, Number(merged.xpPenalty) || 0);
+      merged.questXp = Math.max(0, Math.floor(Number(merged.questXp) || 0));
+      merged.returnsCount = Math.max(0, Math.floor(Number(merged.returnsCount) || 0));
+      merged.overdueRecoveredCount = Math.max(0, Math.floor(Number(merged.overdueRecoveredCount) || 0));
       for (const t of Object.values(merged.thematic)) {
         if (!t || typeof t !== 'object') continue;
         t.reserve = Number(t.reserve) || 0;
@@ -133,6 +210,140 @@ function themeLevel(xp) {
   return 0;
 }
 
+/* ---------- Прогресс ачивок и рангов (только чтение) ---------- */
+
+/* Порог счётчиковой ачивки. Если counter есть, а threshold не задан — ачивка
+   считается бинарной: предупреждаем один раз, чтобы опечатку было видно. */
+function achThreshold(def) {
+  if (!def || !def.counter) return 0;
+  const threshold = Number(def.threshold);
+  if (Number.isFinite(threshold) && threshold > 0) return threshold;
+  if (!ACH_WARNED.has(def.id)) {
+    ACH_WARNED.add(def.id);
+    console.warn('[ai-tutor] ach_progress: у счётчиковой ачивки нет threshold', def.id);
+  }
+  return 0;
+}
+
+/* Сколько XP даёт ачивка. Поле xp необязательное: без него — прежние 25 XP. */
+function achXP(def) {
+  const xp = Number(def && def.xp);
+  return Number.isFinite(xp) && xp >= 0 ? Math.round(xp) : 25;
+}
+
+// Прогресс одной ачивки: { id, title, counter, current, threshold, ratio, done, secret } или null
+function achProgress(achId, achState) {
+  const def = GENERIC_ACHIEVEMENTS.find(a => a.id === achId);
+  if (!def || !def.counter) return null;
+  const threshold = achThreshold(def);
+  if (!threshold) return null;
+  const s = achState || getAch();
+  const counters = (s && s.counters) || {};
+  const current = Math.max(0, Number(counters[def.counter]) || 0);
+  const unlocked = !!(s && s.unlocked && s.unlocked[achId]);
+  const done = unlocked || current >= threshold;
+  const ratio = done ? 1 : Math.max(0, Math.min(1, current / threshold));
+  const secret = !!def.secret && !unlocked;
+  return {
+    id: def.id,
+    title: secret ? '???' : def.name,
+    counter: def.counter,
+    current,
+    threshold,
+    ratio,
+    done,
+    secret
+  };
+}
+
+// Все счётчиковые ачивки с прогрессом, в порядке каталога
+function achCounterProgress(achState) {
+  const out = [];
+  for (const def of GENERIC_ACHIEVEMENTS) {
+    if (!def.counter) continue;
+    const p = achProgress(def.id, achState);
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+/* Топ-N ближайших к получению: сначала больше ratio, при равенстве — меньше остаток.
+   Секретные, полученные и слишком далёкие (ratio < ACH_ALMOST_DONE_MIN_RATIO) отбрасываем. */
+function achAlmostDone(achState, limit = 2) {
+  const max = Math.floor(Number(limit) || 0);
+  if (max <= 0) return [];
+  const items = achCounterProgress(achState)
+    .filter(p => !p.done && !p.secret && p.ratio >= ACH_ALMOST_DONE_MIN_RATIO)
+    .map(p => {
+      const unitForms = ACH_COUNTER_UNITS[p.counter] || ['', '', ''];
+      return {
+        id: p.id,
+        title: p.title,
+        genitive: ACH_GENITIVE_TITLES[p.id] || p.title,
+        counter: p.counter,
+        current: p.current,
+        threshold: p.threshold,
+        ratio: p.ratio,
+        remaining: Math.max(0, p.threshold - p.current),
+        unit: unitForms[0],
+        unitForms
+      };
+    });
+  items.sort((a, b) => (b.ratio - a.ratio) || (a.remaining - b.remaining));
+  return items.slice(0, max);
+}
+
+/* Единая шкала прогресса (достижения и ранги): разметка .ach-progress */
+function achBarHTML(now, max, ariaLabel, opts = {}) {
+  const top = Math.max(0, Math.round(Number(max) || 0));
+  const value = Math.min(top, Math.max(0, Math.round(Number(now) || 0)));
+  const pct = top > 0 ? Math.round(value / top * 100) : 0;
+  const label = opts.showLabel === false ? '' : `<span class="ach-progress__label">${value}/${top}</span>`;
+  return `<div class="ach-progress${opts.small ? ' ach-progress--sm' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="${top}" aria-valuenow="${value}" aria-label="${escapeHtml(ariaLabel || `${value} из ${top}`)}"><div class="ach-progress__bar" style="width:${pct}%"></div>${label}</div>`;
+}
+
+/* Путь до следующего ранга дисциплины: XP берём из её центральной тематической ачивки.
+   Штрафы за просрочку только показываются: они списываются из общего XP (totalXP),
+   а не из XP темы, по которому считается ранг. */
+function disciplineRankProgress(discId, achState) {
+  const s = achState || getAch();
+  const t = s.thematic && s.thematic[discId];
+  const th = t && Array.isArray(t.themes) ? t.themes[0] : null;
+  if (!th) return null;
+  const xpCurrent = Math.max(0, Math.round(Number(th.xp) || 0));
+  const level = themeLevel(xpCurrent);
+  const current = DISCIPLINE_RANKS[level];
+  const next = DISCIPLINE_RANKS[level + 1] || null;
+  const span = next ? next.xp - current.xp : 0;
+  const ratio = next && span > 0 ? Math.max(0, Math.min(1, (xpCurrent - current.xp) / span)) : 1;
+  const sources = th.sources || {};
+  const breakdown = Object.keys(sources).map(source => ({
+    source,
+    xp: Math.max(0, Math.round(Number(sources[source]) || 0)),
+    hint: DISCIPLINE_SOURCE_HINTS[source] || source
+  }));
+  const disc = typeof getDiscipline === 'function' ? getDiscipline(discId) : null;
+  const overdue = disc && disc.plan && Array.isArray(disc.plan.items)
+    ? disc.plan.items.filter(it => it && it.overduePenalized && it.status !== 'done').length
+    : 0;
+  return {
+    discId,
+    discName: disc ? disc.name : '',
+    themeTitle: th.title || '',
+    locked: !!th.locked,
+    reserve: Math.max(0, Number(t.reserve) || 0),
+    level,
+    current,
+    next,
+    xpCurrent,
+    xpNext: next ? next.xp : xpCurrent,
+    xpRemaining: next ? Math.max(0, next.xp - xpCurrent) : 0,
+    ratio,
+    breakdown,
+    penalty: overdue * OVERDUE_XP_PENALTY
+  };
+}
+
 function pushAchEvent(s, text, kind) {
   s.events.unshift({ date: new Date().toLocaleString('ru-RU'), text, kind });
   s.events = s.events.slice(0, 100);
@@ -148,6 +359,18 @@ function unlockAchievement(id) {
   saveAch(s);
   showAchToast('Ачивка получена!', def.name, def.icon);
   return true;
+}
+
+/* XP за квесты без привязки к дисциплине — «общий котёл» общего ранга.
+   С дисциплиной квесты идут через addThemeXP(..., 'quest'). */
+function addQuestXP(amount) {
+  const add = Math.max(0, Math.round(Number(amount) || 0));
+  if (!add) return 0;
+  const s = getAch();
+  s.questXp = (Number(s.questXp) || 0) + add;
+  pushAchEvent(s, `Квест: +${add} XP`, 'xp');
+  saveAch(s);
+  return add;
 }
 
 /* Начисление XP тематическим ачивкам дисциплины.
@@ -184,6 +407,7 @@ function addThemeXP(discId, match, amount, source) {
 }
 
 /* Списание XP из общего опыта за просроченный этап плана (не ниже нуля).
+   Оставлено для публичного API: сам штраф теперь пересчитывается, а не накапливается.
    Возвращает фактически списанную сумму. */
 const OVERDUE_XP_PENALTY = 15;
 function removeTotalXP(amount) {
@@ -197,30 +421,41 @@ function removeTotalXP(amount) {
   return deducted;
 }
 
-/* Штрафуем каждый этап, срок которого прошёл, один раз (флаг overduePenalized).
-   Вызывается при старте и при открытии дашборда, чтобы просрочка не оставалась незамеченной. */
+/* Штраф — пересчёт из текущего списка просроченных этапов (идемпотентно): закрыл этап —
+   он выпал из списка, и −15 XP снимается. Флаг overduePenalized остаётся историческим
+   маркером для уведомлений и профиля, на сумму он больше не влияет.
+   Возвращает число текущих просрочек; список для UI — computeXpPenalty(). */
 function checkOverduePenalties() {
-  const now = Date.now();
-  let penalized = 0, totalDeducted = 0;
+  const computed = typeof computeXpPenalty === 'function' ? computeXpPenalty() : { count: 0, penalty: 0, list: [] };
+  const overdue = new Set(computed.list.map(e => e.discId + '::' + e.stageId));
   const penalizedItems = [];
   for (const d of store.disciplines) {
-    if (!d.plan) continue;
-    let changed = false;
-    d.plan.items.forEach((item, idx) => {
-      if (item.status === 'done' || item.overduePenalized || now <= item.dueDate) return;
+    if (!d || !d.plan || !Array.isArray(d.plan.items)) continue;
+    for (const item of d.plan.items) {
+      if (!item || !overdue.has(d.id + '::' + item.id) || item.overduePenalized) continue;
       item.overduePenalized = true;
-      changed = true;
-      penalized++;
-      const deducted = removeTotalXP(OVERDUE_XP_PENALTY);
-      totalDeducted += deducted;
-      addJournal(d, `Просрочен этап <strong>${escapeHtml(item.title)}</strong> — штраф −${deducted} XP`, 'fail');
+      // addJournal сохраняет дисциплину вместе с флагом
+      addJournal(d, `Просрочен этап <strong>${escapeHtml(item.title)}</strong> — штраф −${OVERDUE_XP_PENALTY} XP`, 'fail');
       penalizedItems.push({ d, it: item });
-    });
-    if (changed) saveDiscipline(d);
+    }
   }
-  if (penalized) showAchToast('Штраф за просрочку', `−${totalDeducted} XP за ${penalized} просроченный этап`, 'alert');
+
+  const s = getAch();
+  const penalty = Math.max(0, Number(computed.penalty) || 0);
+  const before = Number(s.xpPenalty) || 0;
+  if (before !== penalty) {
+    s.xpPenalty = penalty;
+    pushAchEvent(s, penalty > before
+      ? `−${penalty - before} XP из общего опыта (просрочены этапы)`
+      : `Штраф снижен на ${before - penalty} XP (просрочка закрыта)`, 'xp');
+    saveAch(s);
+  }
+
+  if (penalizedItems.length) {
+    showAchToast('Штраф за просрочку', `−${penalizedItems.length * OVERDUE_XP_PENALTY} XP за ${penalizedItems.length} просроченный этап`, 'alert');
+  }
   if (typeof notifications !== 'undefined') notifications.pushOverdue(penalizedItems);
-  return penalized;
+  return computed.count;
 }
 
 /* Проверяем, что URL реально отдаёт картинку (data:, http(s):). Через fetch —
@@ -506,12 +741,43 @@ async function generateDiscAchievements(d) {
 }
 
 /* ---------- События-триггеры ---------- */
+/* «Вернулся»: оба триггера (первый фокус после паузы ≥3 дней и закрытие просроченного этапа)
+   ведут в одну ачивку. Сама ачивка выдаётся один раз, счётчик возвратов растёт каждый раз. */
+function checkReturnedAchievement(ctx) {
+  const c = ctx && typeof ctx === 'object' ? ctx : {};
+  if (c.type !== 'focusResume' && c.type !== 'overdueStage') return false;
+  const first = !getAch().unlocked.returned;
+  if (first) unlockAchievement('returned');
+  const s = getAch();
+  s.returnsCount = Math.max(0, Math.floor(Number(s.returnsCount) || 0)) + 1;
+  pushAchEvent(s, c.type === 'overdueStage'
+    ? 'Просроченный этап закрыт — возврат в график'
+    : `Возврат к фокусу после паузы ${Math.max(1, Math.round(Number(c.gap) || 0))} дн.`, 'unlock');
+  saveAch(s);
+  return first;
+}
+
 function onStageCompleted(d, item) {
   unlockAchievement('first_stage');
   const [c, total] = String(item.score || '').split('/').map(Number);
   if (item.attempts === 1 && c === total) unlockAchievement('perfect_stage');
   const idx = d.plan ? d.plan.items.findIndex(i => i.id === item.id) : -1;
   if (idx >= 0) addThemeXP(d.id, idx, 20, 'course');
+  // Закрытие просроченного этапа: возврат штрафа, ачивка «Вернулся» и разовый бонус
+  if (idx >= 0 && typeof stageDueKey === 'function' && typeof dayKey === 'function') {
+    const due = stageDueKey(item);
+    const today = dayKey(calendarToday());
+    if (due && today && due < today) {
+      const recovered = typeof markOverdueRecovered === 'function' ? markOverdueRecovered(item) : false;
+      if (recovered) {
+        checkReturnedAchievement({ type: 'overdueStage' });
+        if (typeof achEvent === 'function') achEvent('overdue_stage', { item });
+      }
+      if (typeof markComebackBonus === 'function' && markComebackBonus(item)) {
+        addThemeXP(d.id, idx, 10, 'quest');
+      }
+    }
+  }
   if (d.plan) {
     const done = d.plan.items.filter(i => i.status === 'done').length;
     if (done >= Math.ceil(d.plan.items.length / 2)) unlockAchievement('plan_half');
@@ -520,6 +786,11 @@ function onStageCompleted(d, item) {
   bumpCounter('stagesCompleted');
   checkStreakAchievements();
   if (typeof checkCalendarAchievements === 'function') checkCalendarAchievements();
+  if (typeof achEvent === 'function') achEvent('stage_completed', { at: item.completedAt, item, disc: d });
+  try {
+    if (typeof showToast === 'function') showToast('Этап закрыт!');
+    if (typeof fireConfetti === 'function') fireConfetti();
+  } catch { /* празднование не должно мешать завершению этапа */ }
 }
 
 function onCourseCompleted(d) {
@@ -530,28 +801,21 @@ function onCourseCompleted(d) {
   bumpCounter('examsPassed');
 }
 
+/* Разблокировка по счётчикам: единственный источник порогов — GENERIC_ACHIEVEMENTS */
+function checkCounterAchievements(counters) {
+  const c = counters || {};
+  for (const def of GENERIC_ACHIEVEMENTS) {
+    if (!def.counter) continue;
+    const threshold = achThreshold(def);
+    if (threshold && (Number(c[def.counter]) || 0) >= threshold) unlockAchievement(def.id);
+  }
+}
+
 function bumpCounter(name, n = 1) {
   const s = getAch();
   s.counters[name] = (s.counters[name] || 0) + n;
   saveAch(s);
-  const c = s.counters;
-  if (c.messages >= 50) unlockAchievement('msgs_50');
-  if (c.messages >= 200) unlockAchievement('msgs_200');
-  if (c.tasksAccepted >= 25) unlockAchievement('tasks_25');
-  if (c.tasksAccepted >= 100) unlockAchievement('tasks_100');
-  if (c.stagesCompleted >= 10) unlockAchievement('stages_10');
-  if (c.stagesCompleted >= 25) unlockAchievement('stages_25');
-  if (c.materials >= 10) unlockAchievement('materials_10');
-  if (c.cardsReviewed >= 100) unlockAchievement('cards_100');
-  if (c.langWords >= 1) unlockAchievement('lang_first_word');
-  if (c.langWords >= 50) unlockAchievement('lang_words_50');
-  if (c.langWords >= 200) unlockAchievement('lang_words_200');
-  if (c.langReviewed >= 100) unlockAchievement('lang_review_100');
-  if (c.examsPassed >= 3) unlockAchievement('exams_3');
-  if (c.booksDone >= 3) unlockAchievement('books_3');
-  if (c.pomodoroSessions >= 1) unlockAchievement('pomodoro_first');
-  if (c.pomodoroSessions >= 10) unlockAchievement('pomodoro_flow');
-  if (c.pomodoroFocusMin >= 600) unlockAchievement('pomodoro_marathon');
+  checkCounterAchievements(s.counters);
 }
 
 function setPomodoroStreak(streak) {
@@ -561,7 +825,7 @@ function setPomodoroStreak(streak) {
     s.counters.pomodoroStreak = value;
     saveAch(s);
   }
-  if (value >= 7) unlockAchievement('pomodoro_streak');
+  checkCounterAchievements(s.counters);
 }
 
 function checkStreakAchievements() {
@@ -605,15 +869,108 @@ function checkActivityAchievements() {
   checkStreakAchievements();
 }
 
+/* ---------- События секретных ачивок ---------- */
+/* Подряд идущие дни с ненулевым дневным счётчиком, включая сегодня. */
+function achLogStreak(kind, need = 7) {
+  if (typeof getDailyLog !== 'function' || typeof dayKey !== 'function' || typeof addDays !== 'function') return 0;
+  const log = getDailyLog(kind);
+  let key = dayKey(calendarToday());
+  let streak = 0;
+  while (streak < need && key && log[key] > 0) {
+    streak++;
+    const prev = addDays(key, -1);
+    key = prev ? dayKey(prev) : '';
+  }
+  return streak;
+}
+
+/* Единая точка проверок секретных условий. unlockAchievement идемпотентен,
+   поэтому повторные вызовы не начисляют XP и не дублируют тост. */
+function achEvent(type, payload = {}) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  switch (type) {
+    case 'focus_session': {
+      const record = p.record || p;
+      const startedAt = Number(record.startedAt);
+      if (Number.isFinite(startedAt) && new Date(startedAt).getHours() >= 23) unlockAchievement('night_owl');
+      if (record.completed && Number(record.actualSec) >= 3600 && Math.max(0, Number(record.interruptions) || 0) === 0) {
+        unlockAchievement('deep_focus');
+      }
+      if (record.completed && typeof pomodoroSessionDateKey === 'function' && typeof getPomodoroSessions === 'function') {
+        const day = pomodoroSessionDateKey(record);
+        if (day) {
+          const sessions = getPomodoroSessions().filter(s => s.mode === 'focus' && s.completed && pomodoroSessionDateKey(s) === day);
+          if (sessions.length >= 7) unlockAchievement('marathoner_day');
+        }
+      }
+      return;
+    }
+    case 'stage_completed': {
+      const at = Number(p.at) || Date.now();
+      if (new Date(at).getHours() < 7) unlockAchievement('early_bird');
+      return;
+    }
+    case 'overdue_stage':
+      unlockAchievement('comeback_stage');
+      return;
+    case 'exam_passed':
+      if (Number(p.pct) >= 100) unlockAchievement('flawless_exam');
+      return;
+    case 'chapter_done':
+      if (typeof getDailyCount === 'function' && getDailyCount('chapter') >= 3) unlockAchievement('bookworm');
+      return;
+    case 'lang_reviewed':
+      if (achLogStreak('lang', 7) >= 7) unlockAchievement('polyglot_week');
+      return;
+    default:
+  }
+}
+
+/* Коллекция: сколько открыто из общего числа по разделам. */
+function getAchievementCollection() {
+  const s = getAch();
+  const genericDefs = GENERIC_ACHIEVEMENTS.filter(a => !a.secret);
+  const secretDefs = GENERIC_ACHIEVEMENTS.filter(a => a.secret);
+  const genericUnlocked = genericDefs.filter(a => s.unlocked[a.id]).length;
+  const secretUnlocked = secretDefs.filter(a => s.unlocked[a.id]).length;
+  let thematicTotal = 0;
+  let thematicUnlocked = 0;
+  for (const t of Object.values(s.thematic)) {
+    for (const th of (t.themes || [])) {
+      thematicTotal++;
+      if (themeLevel(th.xp) > 0) thematicUnlocked++;
+    }
+    for (const b of (t.bonus || [])) {
+      thematicTotal++;
+      if (b.unlocked) thematicUnlocked++;
+    }
+  }
+  const projects = Array.isArray(s.projectAch) ? s.projectAch.length : 0;
+  thematicTotal += projects;
+  thematicUnlocked += projects;
+  const bySection = {
+    generic: { unlocked: genericUnlocked, total: genericDefs.length },
+    thematic: { unlocked: thematicUnlocked, total: thematicTotal },
+    secret: { unlocked: secretUnlocked, total: secretDefs.length }
+  };
+  const unlocked = genericUnlocked + thematicUnlocked + secretUnlocked;
+  const total = genericDefs.length + thematicTotal + secretDefs.length;
+  return { unlocked, total, bySection, percent: total ? Math.round(unlocked / total * 100) : 0 };
+}
+
 /* ---------- Общий ранг ---------- */
 function totalXP() {
   const s = getAch();
-  let xp = Object.keys(s.unlocked).length * 25;
+  let xp = 0;
+  for (const id of Object.keys(s.unlocked)) {
+    xp += achXP(GENERIC_ACHIEVEMENTS.find(a => a.id === id));
+  }
   for (const d of Object.values(s.thematic)) {
     for (const th of (d.themes || [])) xp += th.xp || 0;
     for (const b of (d.bonus || [])) if (b.unlocked) xp += 25;
   }
   xp += (s.projectAch || []).length * 25;
+  xp += Number(s.questXp) || 0;
   return Math.max(0, xp - (Number(s.xpPenalty) || 0));
 }
 function rankInfo(xp) {

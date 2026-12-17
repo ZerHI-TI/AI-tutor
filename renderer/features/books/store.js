@@ -111,6 +111,7 @@ const bookTextStore = {
 
 function deleteBook(id) {
   store_books.list = store_books.list.filter(b => b.id !== id);
+  if (typeof mindmapDeleteForPrefix === 'function') mindmapDeleteForPrefix(`book:${id}:`);
   bookTextStore.del('book_' + id);
   bookTextStore.del('pdf_' + id);
 }
@@ -130,12 +131,13 @@ async function deleteBookSoft(id) {
   } catch (e) {
     appLog('idb_error', 'мягкое удаление текста книги: ' + e.message);
   }
+  const mindmaps = typeof mindmapTakeForPrefix === 'function' ? mindmapTakeForPrefix(`book:${id}:`) : {};
   store_books.list = store_books.list.filter(b => b.id !== id);
   if (typeof Undo === 'undefined') return null;
   return Undo.push({
     kind: 'book.delete',
     label: `Книга «${cleanBookTitle(book.title) || book.title || 'Без названия'}»`,
-    payload: { book: snapshot, index, langMode: book.langMode || null }
+    payload: { book: snapshot, index, langMode: book.langMode || null, mindmaps }
   });
 }
 
@@ -160,6 +162,7 @@ if (typeof Undo !== 'undefined') {
     const idx = Math.max(0, Math.min(Number.isInteger(p.index) ? p.index : list.length, list.length));
     list.splice(idx, 0, snapshot);
     store_books.list = list;
+    if (p.mindmaps && typeof mindmapRestore === 'function') mindmapRestore(p.mindmaps);
     return true;
   });
 }

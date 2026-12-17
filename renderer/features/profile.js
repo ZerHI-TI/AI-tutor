@@ -46,6 +46,37 @@ function addAchImageBtn(card, get, set, name, desc) {
   card.appendChild(btn);
 }
 
+/* Карточка пути до следующего ранга дисциплины: шкала и разбивка по источникам XP */
+function rankProgressCard(rp) {
+  const head = rp.next
+    ? `<span class="rank-progress__rank">${escapeHtml(rp.current.title)}</span>
+       <span class="rank-progress__arrow">→</span>
+       <span class="rank-progress__next">${escapeHtml(rp.next.title)}</span>`
+    : `<span class="rank-progress__rank">${escapeHtml(rp.current.title)}</span>`;
+  const sources = rp.breakdown.map(b => `<li>${escapeHtml(b.hint)}: +${b.xp} XP</li>`).join('');
+  const penalty = rp.penalty > 0
+    ? `<li class="rank-progress__penalty" title="Списывается из общего XP, а не из прогресса ранга">Штрафы за просрочку: −${rp.penalty} XP</li>`
+    : '';
+  const barLabel = rp.next
+    ? `До ранга «${rp.next.genitive}»: ${rp.xpCurrent} из ${rp.xpNext} XP`
+    : `Ранг «${rp.current.title}»: ${rp.xpCurrent} XP`;
+  const hint = rp.next ? `Ещё ${rp.xpRemaining} XP до «${escapeHtml(rp.next.genitive)}»` : 'Максимальный ранг';
+  const locked = rp.locked
+    ? `<p class="rank-progress__locked"><span class="icon" data-icon="lock"></span> Откроется после экзамена${rp.reserve ? ` · в резерве: ${rp.reserve} XP` : ''}</p>`
+    : '';
+  return el(`<div class="rank-progress">
+    <div class="rank-progress__head">
+      <span class="rank-progress__disc">${escapeHtml(rp.discName || rp.themeTitle)}</span>
+      ${head}
+      <span class="rank-progress__xp">${rp.xpCurrent} / ${rp.xpNext} XP</span>
+    </div>
+    ${achBarHTML(rp.xpCurrent, rp.xpNext, barLabel, { showLabel: false })}
+    <ul class="rank-progress__sources">${sources}${penalty}</ul>
+    <p class="rank-progress__hint">${hint}</p>
+    ${locked}
+  </div>`);
+}
+
 function renderProfile() {
   const root = document.getElementById('view-profile');
   root.innerHTML = '';
@@ -62,6 +93,9 @@ function renderProfile() {
       <div class="profile-rank-name">Титул: <strong>${rank.name}</strong></div>
       <div class="progressbar profile-xpbar"><div style="width:${rank.pct}%"></div></div>
       <div class="profile-xp-meta">${xp} XP${rank.next ? ` · до ранга «${rank.next.name}»: ещё ${rank.next.min - xp} XP` : ' · максимальный ранг'}</div>
+      ${(Number(s.returnsCount) || 0) > 0
+        ? `<div class="profile-return-meta">Возвращался ${s.returnsCount} ${pluralize(s.returnsCount, ['раз', 'раза', 'раз'])}${s.overdueRecoveredCount ? ` · восстановлено просрочек: ${s.overdueRecoveredCount}` : ''}</div>`
+        : ''}
     </div>
   </div>`);
   const avatarBtn = head.querySelector('.profile-avatar');
@@ -99,6 +133,7 @@ function renderProfile() {
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="layers"></span>Тем с рангом</div><div class="stat-value accent">${themesLeveled} / ${themesTotal}</div></div>
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="chat"></span>Сообщений тьютору</div><div class="stat-value accent">${s.counters.messages || 0}</div></div>
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="pencil"></span>Принято ответов</div><div class="stat-value accent">${s.counters.tasksAccepted || 0}</div></div>
+    <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="mindmap"></span>Карт понятий</div><div class="stat-value accent">${s.counters.mindmapsBuilt || 0}</div></div>
     <div class="stat-card"><div class="stat-label"><span class="icon" data-icon="flame"></span>Серия дней</div><div class="stat-value flame">${calcStreak()}</div></div>
   </div>`));
 
@@ -157,18 +192,51 @@ function renderProfile() {
   }
   root.appendChild(themBlock);
 
+  // Ранги дисциплин: путь до следующей ступени и из чего сложился XP
+  const rankBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="award"></span>Ранги дисциплин</div></div>');
+  const rankList = el('<div class="rank-progress-list"></div>');
+  for (const disc of store.disciplines) {
+    const rp = disciplineRankProgress(disc.id, s);
+    if (rp) rankList.appendChild(rankProgressCard(rp));
+  }
+  if (rankList.children.length) {
+    rankBlock.appendChild(rankList);
+    root.appendChild(rankBlock);
+  }
+  if (typeof renderPastYouCard === 'function') root.appendChild(renderPastYouCard({ extended: true }));
+
   // Обычные ачивки — полученные можно удалить (крестик в углу)
   const genBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="award"></span>Достижения</div></div>');
+  const collection = typeof getAchievementCollection === 'function' ? getAchievementCollection() : null;
+  if (collection) {
+    genBlock.appendChild(el(`<div class="ach-collection">
+      <div class="ach-collection-text">Открыто ${collection.unlocked} из ${collection.total}</div>
+      <div class="progressbar"><div style="width:${collection.percent}%"></div></div>
+    </div>`));
+  }
   const grid = el('<div class="ach-grid"></div>');
-  for (const a of GENERIC_ACHIEVEMENTS) {
+  const orderedAch = GENERIC_ACHIEVEMENTS.slice().sort((a, b) => {
+    const ga = !!s.unlocked[a.id];
+    const gb = !!s.unlocked[b.id];
+    if (ga !== gb) return ga ? -1 : 1;
+    if (!!a.secret !== !!b.secret) return a.secret ? 1 : -1;
+    return 0;
+  });
+  for (const a of orderedAch) {
     const got = s.unlocked[a.id];
     const hidden = a.secret && !got;
     const img = (s.images || {})[a.id];
+    const prog = got ? null : achProgress(a.id, s);
+    const bar = prog && !prog.done && !prog.secret
+      ? achBarHTML(prog.current, prog.threshold, `${prog.title}: ${prog.current} из ${prog.threshold}`, { showLabel: true })
+      : '';
+    const hint = hidden && a.hint ? a.hint : '';
     const card = el(`<div class="ach-card${got ? ' unlocked' : ''}${hidden ? ' secret' : ''}" title="${got ? 'Получено ' + fmtDate(got) : hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}">
       ${got ? '<button class="ach-del" title="Удалить достижение"><span class="icon" data-icon="trash"></span></button>' : ''}
       ${got && img ? `<img class="ach-img" src="${img}" alt="" onerror="this.remove()">` : `<span class="icon" data-icon="${got ? a.icon : 'lock'}"></span>`}
       <div class="ach-name">${hidden ? '???' : escapeHtml(a.name)}</div>
-      <div class="ach-desc">${hidden ? 'Секретная ачивка' : escapeHtml(a.desc)}</div>
+      <div class="ach-desc${hidden && hint ? ' ach-hint' : ''}">${hidden ? escapeHtml(hint || 'Секретная ачивка') : escapeHtml(a.desc)}</div>
+      ${bar}
     </div>`);
     if (got) {
       addAchImageBtn(card, () => (getAch().images || {})[a.id], (url) => {

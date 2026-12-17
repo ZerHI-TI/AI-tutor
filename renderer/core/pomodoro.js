@@ -4,8 +4,10 @@
 const POMODORO_SESSIONS_KEY = 'pomodoro_sessions';
 const POMODORO_STATE_KEY = 'pomodoro_state';
 const POMODORO_SETTINGS_KEY = 'pomodoro_settings';
+const POMODORO_STREAK_KEY = 'pomodoro_streak';
 const POMODORO_SESSIONS_LIMIT = 5000;
 const POMODORO_SESSIONS_DAYS = 365;
+const POMODORO_STREAK_FREEZES_CAP = 60;
 const POMODORO_TICK_MS = 250;
 
 const POMODORO_MODES = {
@@ -19,7 +21,8 @@ const POMODORO_LIMITS = {
   shortMin: [1, 60],
   longMin: [1, 90],
   longEvery: [2, 8],
-  dailyGoalSessions: [1, 20]
+  dailyGoalSessions: [1, 20],
+  freezesPerMonth: [0, 2]
 };
 
 const POMODORO_DEFAULTS = {
@@ -31,7 +34,8 @@ const POMODORO_DEFAULTS = {
   autoStartFocus: false,
   sound: true,
   notify: true,
-  dailyGoalSessions: 4
+  dailyGoalSessions: 4,
+  freezesPerMonth: 2
 };
 
 const POMODORO_BOOL_KEYS = ['autoStartBreak', 'autoStartFocus', 'sound', 'notify'];
@@ -549,8 +553,19 @@ function pomodoroLogSession(record) {
   safeSet(POMODORO_SESSIONS_KEY, JSON.stringify(pomodoroPruneSessions(list, pomodoroNow())));
 
   if (record.mode === 'focus' && record.actualSec >= 60) {
-    recordFocusActivity(pomodoroSessionDateKey(record), record.actualSec);
+    const day = pomodoroSessionDateKey(record);
+    recordFocusActivity(day, record.actualSec);
+    pomodoroTrackStreak(day);
     if (typeof checkActivityAchievements === 'function') checkActivityAchievements();
+    if (typeof questEvent === 'function') {
+      try {
+        questEvent('focus_session');
+        questEvent('focus_minutes', Math.round(record.actualSec / 60));
+      } catch { /* квесты не должны ломать запись сессии */ }
+    }
+    if (typeof achEvent === 'function') {
+      try { achEvent('focus_session', { record }); } catch { /* ачивки не должны ломать запись сессии */ }
+    }
   }
   pomodoroRegisterAchievements(record);
   return record;
@@ -580,14 +595,188 @@ function pomodoroShiftDateKey(key, delta) {
   return pomodoroDateKey(d.getTime());
 }
 
+/* ---------- Серия дней и заморозки ---------- */
+/* Серия выводится из журнала сессий: активный день — фокус-сессия ≥60 с (условие recordFocusActivity).
+   Заморозка (дата из freezes.used) проходится, но current не увеличивает — семантика Duolingo. */
+function pomodoroStreakDefaults() {
+  return { current: 0, best: 0, lastDay: null, freezes: { used: [] }, returnSeenFor: null };
+}
+
+function pomodoroValidDayKey(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value == null ? '' : value).trim());
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], day = +m[3];
+  const d = new Date(y, mo - 1, day);
+  if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== day) return null;
+  return m[0];
+}
+
+function pomodoroDayDiff(fromKey, toKey) {
+  const from = pomodoroValidDayKey(fromKey);
+  const to = pomodoroValidDayKey(toKey);
+  if (!from || !to) return 0;
+  const a = from.split('-').map(Number);
+  const b = to.split('-').map(Number);
+  return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+}
+
+function pomodoroSanitizeStreakState(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const today = pomodoroDateKey(pomodoroNow());
+  const current = Math.max(0, Math.round(Number(src.current) || 0));
+  const best = Math.max(current, Math.max(0, Math.round(Number(src.best) || 0)));
+  const rawLast = pomodoroValidDayKey(src.lastDay);
+  const used = [];
+  const seen = new Set();
+  const list = src.freezes && Array.isArray(src.freezes.used) ? src.freezes.used : [];
+  for (const value of list) {
+    const key = pomodoroValidDayKey(value);
+    if (!key || key > today || seen.has(key)) continue;
+    seen.add(key);
+    used.push(key);
+  }
+  used.sort();
+  const rawSeenFor = pomodoroValidDayKey(src.returnSeenFor);
+  return {
+    current,
+    best,
+    lastDay: rawLast && rawLast <= today ? rawLast : null,
+    freezes: { used: used.length > POMODORO_STREAK_FREEZES_CAP ? used.slice(-POMODORO_STREAK_FREEZES_CAP) : used },
+    returnSeenFor: rawSeenFor && rawSeenFor <= today ? rawSeenFor : null
+  };
+}
+
+function pomodoroStreakSignature(state) {
+  return JSON.stringify([state.current, state.best, state.lastDay, state.freezes.used, state.returnSeenFor]);
+}
+
+function getPomodoroStreak() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(POMODORO_STREAK_KEY) || 'null'); } catch { raw = null; }
+  return pomodoroSanitizeStreakState(raw);
+}
+
+function savePomodoroStreak(state) {
+  const clean = pomodoroSanitizeStreakState(state);
+  safeSet(POMODORO_STREAK_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+function pomodoroActiveDays(sessions) {
+  const days = new Set();
+  for (const s of sessions || []) {
+    if (!s || s.mode !== 'focus' || s.actualSec < 60) continue;
+    days.add(pomodoroSessionDateKey(s));
+  }
+  return days;
+}
+
+function getFreezesState() {
+  const monthKey = pomodoroDateKey(pomodoroNow()).slice(0, 7);
+  const total = Math.max(0, Math.round(Number(getPomodoroSettings().freezesPerMonth) || 0));
+  const days = getPomodoroStreak().freezes.used;
+  const used = days.filter(key => key.startsWith(monthKey)).length;
+  return { total, used, left: Math.max(0, total - used), monthKey, days };
+}
+
+/* Заморозки тратятся только на «висящий» гэп между lastDay и сегодня и только если он покрывается
+   целиком (с учётом лимита каждого месяца). Иначе не списываем ничего — гэп всё равно не спасти. */
+function applyPendingFreezes(state, activeDays, todayKey, total) {
+  const limit = Math.max(0, Math.round(Number(total) || 0));
+  const out = { ...state, freezes: { used: [...state.freezes.used] } };
+  const lastDay = state.lastDay;
+  if (!lastDay || lastDay >= todayKey || limit <= 0) return { state: out, applied: 0 };
+  const used = new Set(out.freezes.used);
+  const pending = [];
+  let key = pomodoroShiftDateKey(lastDay, 1);
+  let guard = 0;
+  while (key < todayKey && guard++ < 4000) {
+    if (!used.has(key) && !(activeDays && activeDays.has(key))) pending.push(key);
+    key = pomodoroShiftDateKey(key, 1);
+  }
+  if (!pending.length) return { state: out, applied: 0 };
+  const perMonth = new Map();
+  for (const day of pending) {
+    const month = day.slice(0, 7);
+    perMonth.set(month, (perMonth.get(month) || 0) + 1);
+  }
+  for (const [month, count] of perMonth) {
+    const already = out.freezes.used.filter(day => day.startsWith(month)).length;
+    if (already + count > limit) return { state: out, applied: 0 };
+  }
+  out.freezes.used.push(...pending);
+  out.freezes.used.sort();
+  if (out.freezes.used.length > POMODORO_STREAK_FREEZES_CAP) {
+    out.freezes.used = out.freezes.used.slice(-POMODORO_STREAK_FREEZES_CAP);
+  }
+  return { state: out, applied: pending.length };
+}
+
+function pomodoroStreakCurrent(activeDays, frozen, todayKey) {
+  let key = todayKey;
+  if (!activeDays.has(key) && !frozen.has(key)) key = pomodoroShiftDateKey(key, -1);
+  let current = 0;
+  let guard = 0;
+  while (guard++ < 4000 && (activeDays.has(key) || frozen.has(key))) {
+    if (activeDays.has(key)) current++;
+    key = pomodoroShiftDateKey(key, -1);
+  }
+  return current;
+}
+
+function recomputeStreak() {
+  const todayKey = pomodoroDateKey(pomodoroNow());
+  const activeDays = pomodoroActiveDays(getPomodoroSessions());
+  const prev = getPomodoroStreak();
+  let state = { ...prev, freezes: { used: [...prev.freezes.used] } };
+  if (!state.lastDay && activeDays.size) {
+    const keys = [...activeDays].filter(key => key <= todayKey).sort();
+    if (keys.length) state.lastDay = keys[keys.length - 1];
+  }
+  state = applyPendingFreezes(state, activeDays, todayKey, getPomodoroSettings().freezesPerMonth).state;
+  state.current = pomodoroStreakCurrent(activeDays, new Set(state.freezes.used), todayKey);
+  state.best = Math.max(state.best, state.current);
+  const clean = pomodoroSanitizeStreakState(state);
+  if (pomodoroStreakSignature(prev) !== pomodoroStreakSignature(clean)) savePomodoroStreak(clean);
+  if (typeof setPomodoroStreak === 'function') setPomodoroStreak(clean.current);
+  return clean;
+}
+
+function getStreakState() {
+  const state = recomputeStreak();
+  const freezes = getFreezesState();
+  const todayKey = pomodoroDateKey(pomodoroNow());
+  const todayActive = pomodoroActiveDays(getPomodoroSessions()).has(todayKey);
+  return {
+    current: state.current,
+    best: state.best,
+    isReturning: state.current === 0 && state.best > 0,
+    freezesLeft: freezes.left,
+    freezesTotal: freezes.total,
+    monthKey: freezes.monthKey,
+    todayActive
+  };
+}
+
+/* Триггер «Вернулся» считается по прежнему lastDay — до сдвига на сегодня. */
+function pomodoroTrackStreak(dayKeyOfSession) {
+  const state = getPomodoroStreak();
+  const todayKey = pomodoroDateKey(pomodoroNow());
+  const gap = state.lastDay ? pomodoroDayDiff(state.lastDay, todayKey) : 0;
+  if (state.lastDay && gap >= 3 && typeof checkReturnedAchievement === 'function') {
+    checkReturnedAchievement({ type: 'focusResume', gap, best: state.best });
+  }
+  const lastDay = !state.lastDay || dayKeyOfSession > state.lastDay ? dayKeyOfSession : state.lastDay;
+  if (lastDay !== state.lastDay) savePomodoroStreak({ ...state, lastDay });
+  recomputeStreak();
+}
+
 function pomodoroRegisterAchievements(record) {
   if (!record || record.mode !== 'focus' || !record.completed) return;
   if (typeof bumpCounter === 'function') {
     bumpCounter('pomodoroSessions');
     bumpCounter('pomodoroFocusMin', Math.max(1, Math.round(record.actualSec / 60)));
   }
-  const streak = pomodoroFocusStreak(getPomodoroSessions(), pomodoroNow());
-  if (typeof setPomodoroStreak === 'function') setPomodoroStreak(streak);
 }
 
 /* ---------- Статистика ---------- */
@@ -725,11 +914,21 @@ function applyPomodoroImport(data) {
   if (src.pomodoroSettings && typeof src.pomodoroSettings === 'object' && !Array.isArray(src.pomodoroSettings)) {
     safeSet(POMODORO_SETTINGS_KEY, JSON.stringify(pomodoroMergeSettings(src.pomodoroSettings)));
   }
+  if (src.pomodoro_streak && typeof src.pomodoro_streak === 'object' && !Array.isArray(src.pomodoro_streak)) {
+    savePomodoroStreak(src.pomodoro_streak);
+  } else {
+    // старый бэкап: серия есть только счётчиком в достижениях
+    let legacy = 0;
+    try { legacy = Math.max(0, Math.round(Number(getAch().counters.pomodoroStreak) || 0)); } catch { legacy = 0; }
+    savePomodoroStreak({ current: legacy, best: legacy, lastDay: null, freezes: { used: [] } });
+  }
   // чужое активное состояние не восстанавливаем — иначе запустится «фантомный» таймер
   pomodoroState = pomodoroDefaultState();
   pomodoroSaveState();
   pomodoroEmit('state');
+  recomputeStreak();
 }
 
 pomodoroRestore();
 pomodoroEnsureTicker();
+recomputeStreak();

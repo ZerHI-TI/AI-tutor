@@ -261,10 +261,13 @@ function showInputModal(title, placeholder, onSubmit, opts = {}) {
   const value = opts && opts.value != null ? String(opts.value) : '';
   const min = opts && opts.min ? ` min="${escapeHtml(opts.min)}"` : '';
   const okLabel = opts && opts.okLabel ? String(opts.okLabel) : 'Создать';
+  const multiline = !!(opts && opts.multiline);
   const overlay = el(`<div class="modal-overlay">
-    <div class="modal">
+    <div class="modal${multiline ? ' modal-multiline' : ''}">
       <h3>${escapeHtml(title)}</h3>
-      <input type="${isDate ? 'date' : 'text'}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value)}"${min}>
+      ${multiline
+        ? `<textarea class="modal-textarea" rows="12" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value)}</textarea>`
+        : `<input type="${isDate ? 'date' : 'text'}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value)}"${min}>`}
       <div class="modal-actions">
         <button class="btn modal-cancel">Отмена</button>
         <button class="btn primary modal-ok">${escapeHtml(okLabel)}</button>
@@ -272,7 +275,7 @@ function showInputModal(title, placeholder, onSubmit, opts = {}) {
     </div>
   </div>`);
   document.body.appendChild(overlay);
-  const input = overlay.querySelector('input');
+  const input = overlay.querySelector('input, textarea');
   input.focus();
   const close = () => overlay.remove();
   const submit = () => {

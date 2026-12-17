@@ -323,6 +323,40 @@ function countOverdueStages() {
   return collectStageEntries({ includeCompleted: false }).filter(e => e.dueKey && e.dueKey < today).length;
 }
 
+/* Просрочки как путь возврата: штраф пересчитывается из живого списка, а не копится.
+   Закрыл этап — он выпал из списка, и 15 XP штрафа снимается. */
+function computeXpPenalty() {
+  const today = dayKey(calendarToday());
+  const unit = typeof OVERDUE_XP_PENALTY === 'number' ? OVERDUE_XP_PENALTY : 15;
+  const list = collectStageEntries({ includeCompleted: false })
+    .filter(e => e && e.dueKey && today && e.dueKey < today && !(e.item && e.item.overdueClosed))
+    .sort((a, b) => ((a.dueDate || 0) - (b.dueDate || 0)) || a.order - b.order);
+  return { count: list.length, penalty: list.length * unit, list };
+}
+
+function getOverduePenalties() {
+  return computeXpPenalty();
+}
+
+/* Отметка «просроченный этап закрыт»: идемпотентно, плюс счётчик в профиле. */
+function markOverdueRecovered(item) {
+  if (!item || item.overdueClosed) return false;
+  item.overdueClosed = true;
+  try {
+    const s = getAch();
+    s.overdueRecoveredCount = Math.max(0, Math.floor(Number(s.overdueRecoveredCount) || 0)) + 1;
+    saveAch(s);
+  } catch { /* достижения недоступны — флаг всё равно важен */ }
+  return true;
+}
+
+/* Разовый бонус за закрытие просроченного этапа; XP начисляет вызывающий. */
+function markComebackBonus(item) {
+  if (!item || item.comebackBonusGiven) return false;
+  item.comebackBonusGiven = true;
+  return true;
+}
+
 /* ================= Сдвиг срока и каскад ================= */
 
 function recomputeUnlockChain(disc) {

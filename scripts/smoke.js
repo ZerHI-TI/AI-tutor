@@ -186,6 +186,16 @@ app.whenReady().then(async () => {
     r.pomoOverlayToggle = !document.getElementById('focus-overlay');
     pomodoroStop({ confirm: false });
     savePomodoroSettings(prevSettings);
+    // антиштраф: серия, заморозки в настройках и блок просрочек на дашборде
+    try { r.pomoStreakState = getStreakState(); } catch (e) { r.pomoStreakStateError = String(e && e.message || e); }
+    renderPomodoroSettings();
+    r.pomoFreezesLine = (document.querySelector('#settings-focus .pomo-freezes-line') || {}).textContent || null;
+    r.pomoFreezesSelect = !!document.querySelector('#settings-focus [data-pomo-setting="freezesPerMonth"]');
+    navigate('dashboard');
+    const dash = document.getElementById('view-dashboard');
+    r.pomoCardRendered = !!dash.querySelector('.pomo-card');
+    const overdueText = dash.querySelector('.dash-overdue-text');
+    r.overdueSummaryOk = !overdueText || /Просрочено .* −\\d+ XP\\. Закрой один сегодня — вернёшь \\+15 XP/.test(overdueText.textContent);
     return r;
   })()`);
 
@@ -211,7 +221,167 @@ app.whenReady().then(async () => {
     return r;
   })()`);
 
+  const check6 = await win.webContents.executeJavaScript(`(async () => {
+    const r = {};
+    const source = 'mindmap\\n  Smoke карта\\n    Понятие\\n      Деталь\\n    Второе\\n      Ещё';
+    r.mindmapLoaded = !!(window.mermaid && typeof window.mermaid.render === 'function');
+    r.mindmapVersion = (window.mermaid && window.mermaid.version) || null;
+    try {
+      await window.mermaid.parse(source);
+      r.mindmapParse = true;
+    } catch (e) { r.mindmapParse = false; r.mindmapParseError = String(e && e.message || e); }
+    try {
+      const discs = JSON.parse(localStorage.getItem('disciplines') || '[]');
+      const smokeDisc = discs.find(d => d.id === 'smoke1');
+      if (smokeDisc && !(smokeDisc.plan && Array.isArray(smokeDisc.plan.items) && smokeDisc.plan.items.some(it => it.id === 'item_0'))) {
+        smokeDisc.plan = {
+          goal: 'Smoke', deadline: '2099-01-01', hoursPerDay: '1', createdAt: Date.now(), summary: '',
+          items: [{
+            id: 'item_0', title: 'Smoke этап 1', description: 'smoke', dueDate: Date.now() + 86400000, unlockDate: null,
+            status: 'pending', attempts: 0, score: null, completedAt: null,
+            lesson: { material: false, tasks: false, cards: false }, materialText: null
+          }]
+        };
+        localStorage.setItem('disciplines', JSON.stringify(discs));
+      }
+      localStorage.setItem('store_mindmaps', JSON.stringify({
+        'disc:smoke1:item_0': {
+          mermaid: source, notes: { 'Понятие': 'Ключевое понятие из материала', 'Деталь': 'Уточнение к понятию' },
+          ts: Date.now(), model: 'smoke-model', source: 'stage', title: 'Smoke этап 1', truncated: false
+        }
+      }));
+      navigate('discipline', 'smoke1', 'plan');
+      await openMindmap('stage', { discId: 'smoke1', stageId: 'item_0' });
+      await new Promise(done => setTimeout(done, 300));
+      r.mindmapModal = !!document.getElementById('mindmap-modal');
+      r.mindmapSvg = !!(document.querySelector('#mindmap-canvas svg'));
+      r.mindmapNodes = document.querySelectorAll('#mindmap-canvas .mindmap-node').length;
+      r.mindmapNoError = !document.querySelector('#mindmap-canvas .mindmap-error');
+      r.mindmapFooter = (document.querySelector('.mindmap-footer') || {}).textContent || '';
+      const stage = document.querySelector('#mindmap-canvas .mindmap-stage');
+      const canvas = document.getElementById('mindmap-canvas');
+      r.mindmapFitted = !!stage && /scale\\(/.test(stage.style.transform) && !/translate\\(0px, 0px\\)/.test(stage.style.transform);
+      r.mindmapCanvasSize = canvas ? [canvas.clientWidth, canvas.clientHeight] : null;
+      const tip = document.querySelector('#mindmap-canvas .mindmap-tooltip');
+      for (const node of document.querySelectorAll('#mindmap-canvas .mindmap-node')) {
+        node.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 40, clientY: 40 }));
+        if (tip && !tip.classList.contains('hidden') && tip.textContent) {
+          r.mindmapTooltip = tip.textContent;
+          r.mindmapTooltipNode = (node.textContent || '').trim();
+          break;
+        }
+      }
+      const svgEl = document.querySelector('#mindmap-canvas svg');
+      r.mindmapSvgPx = svgEl ? [svgEl.getAttribute('width'), svgEl.getAttribute('height')] : null;
+      closeMindmap();
+      r.mindmapClosed = !document.getElementById('mindmap-modal');
+    } catch (e) { r.mindmapRenderError = String(e && e.message || e); }
+    return r;
+  })()`);
+  await new Promise(r => setTimeout(r, 300));
+
+  const check7 = await win.webContents.executeJavaScript(`(async () => {
+    const r = {};
+    // реальные проблемные ответы: два корня + спецсимволы + слишком глубокая вложенность
+    const tricky = [
+      'Вот карта:',
+      '\`\`\`mermaid',
+      'mindmap',
+      '  Тема A (основное)',
+      '  Тема B',
+      '    (деталь)',
+      '      глубже',
+      '        ещё глубже',
+      '          совсем',
+      '            слишком',
+      '\`\`\`'
+    ].join('\\n');
+    const res = await validateMindmap(tricky, { rootLabel: 'Общая тема' });
+    r.trickyOk = res.ok;
+    r.trickyError = res.error || null;
+    r.trickySource = res.source;
+    if (res.ok) {
+      const lines = res.source.split('\\n').slice(1).filter(l => l.trim() && !l.trim().startsWith('%%'));
+      r.trickyRoots = lines.filter(l => /^\\s{2}\\S/.test(l)).length;
+      r.trickyMaxIndent = Math.max(...lines.map(l => l.match(/^(\\s*)/)[1].length));
+      try {
+        const out = await window.mermaid.render('smoke-tricky', res.source);
+        r.trickyRendered = !!(out && out.svg && out.svg.indexOf('<svg') === 0);
+      } catch (e) { r.trickyRendered = false; r.trickyRenderError = String(e && e.message || e); }
+    }
+    // одно «плоское» дерево на 60 узлов должно сохраниться до 40 без ошибки
+    const many = ['mindmap', '  Корень', ...Array.from({ length: 60 }, (_, i) => '    Узел ' + i)].join('\\n');
+    const manyRes = await validateMindmap(many);
+    r.manyOk = manyRes.ok;
+    r.manyNodes = manyRes.ok ? manyRes.source.split('\\n').slice(1).filter(l => l.trim()).length : 0;
+    return r;
+  })()`);
+  await new Promise(r => setTimeout(r, 200));
+
+  const check8 = await win.webContents.executeJavaScript(`(async () => {
+    const r = {};
+    // старая карта из прежней версии: два корня и скобки в подписи — должна открыться и починиться
+    localStorage.setItem('store_mindmaps', JSON.stringify({
+      'disc:smoke1:item_0': {
+        mermaid: 'mindmap\\n  Тема A\\n  Тема B (уточнение)\\n    Деталь',
+        ts: Date.now(), model: 'old-model', source: 'stage', title: 'Smoke этап 1', truncated: false
+      }
+    }));
+    await openMindmap('stage', { discId: 'smoke1', stageId: 'item_0' });
+    await new Promise(done => setTimeout(done, 300));
+    r.oldCardRendered = !!document.querySelector('#mindmap-canvas svg');
+    r.oldCardNoError = !document.querySelector('#mindmap-canvas .mindmap-error');
+    const healed = JSON.parse(localStorage.getItem('store_mindmaps'))['disc:smoke1:item_0'].mermaid;
+    r.oldCardRoot = healed.split('\\n')[1].trim();
+    r.oldCardRoots = healed.split('\\n').slice(1).filter(l => /^\\s{2}\\S/.test(l)).length;
+    closeMindmap();
+    r.oldCardClosed = !document.getElementById('mindmap-modal');
+    return r;
+  })()`);
+  await new Promise(r => setTimeout(r, 200));
+
+  const check9 = await win.webContents.executeJavaScript(`(async () => {
+    const r = {};
+    // круглый корень: подпись должна быть по центру, белой и не выходить за круг
+    localStorage.setItem('store_mindmaps', JSON.stringify({
+      'disc:smoke1:item_0': {
+        mermaid: 'mindmap\\n  root((Центральный узел))\\n    Понятие\\n      Деталь',
+        notes: {}, ts: Date.now(), model: 'smoke-model', source: 'stage', title: 'Smoke этап 1', truncated: false
+      }
+    }));
+    await openMindmap('stage', { discId: 'smoke1', stageId: 'item_0' });
+    await new Promise(done => setTimeout(done, 300));
+    const root = document.querySelector('#mindmap-canvas .mindmap-node.section-root');
+    const circle = root && root.querySelector('circle');
+    const text = root && root.querySelector('.label text');
+    if (circle && text) {
+      const cb = circle.getBoundingClientRect();
+      const tb = text.getBoundingClientRect();
+      const cx = cb.left + cb.width / 2;
+      const cy = cb.top + cb.height / 2;
+      const tx = tb.left + tb.width / 2;
+      const ty = tb.top + tb.height / 2;
+      r.mindmapRootLabel = (text.textContent || '').trim();
+      r.mindmapRootOffset = [Math.round((tx - cx) * 10) / 10, Math.round((ty - cy) * 10) / 10];
+      r.mindmapRootCentered = Math.abs(tx - cx) <= 1.5 && Math.abs(ty - cy) <= 1.5;
+      r.mindmapRootTextFill = getComputedStyle(text).fill;
+      r.mindmapRootWhite = r.mindmapRootTextFill === 'rgb(255, 255, 255)';
+      const rr = cb.width / 2;
+      const corners = [[tb.left, tb.top], [tb.right, tb.top], [tb.left, tb.bottom], [tb.right, tb.bottom]];
+      r.mindmapRootInside = corners.every(([x, y]) => Math.hypot(x - cx, y - cy) <= rr + 1);
+      r.mindmapRootRadius = Math.round(rr);
+      r.mindmapRootTextBox = [Math.round(tb.width), Math.round(tb.height)];
+    } else {
+      r.mindmapRootCentered = false;
+      r.mindmapRootWhite = false;
+      r.mindmapRootInside = false;
+    }
+    closeMindmap();
+    return r;
+  })()`);
+  await new Promise(r => setTimeout(r, 200));
+
   console.log('=== SMOKE RESULT ===');
-  console.log(JSON.stringify({ ...check, ...check2, ...checkCalendar, ...check3, ...check4, ...check5, consoleErrors: errors }, null, 2));
+  console.log(JSON.stringify({ ...check, ...check2, ...checkCalendar, ...check3, ...check4, ...check5, ...check6, ...check7, ...check8, ...check9, consoleErrors: errors }, null, 2));
   app.exit(0);
 });

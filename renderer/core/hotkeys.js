@@ -23,6 +23,7 @@ const ACTIONS = [
   { id: 'nav:sidebar', title: 'Свернуть / развернуть сайдбар', section: 'Навигация', defaultCombo: 'Ctrl+B', run: () => toggleSidebar() },
   { id: 'nav:help', title: 'Список горячих клавиш', section: 'Навигация', defaultCombo: 'Ctrl+/', run: () => toggleHotkeyHelp() },
   { id: 'undo.last', title: 'Отменить последнее действие', section: 'Навигация', defaultCombo: 'Ctrl+Z', run: () => undoRunLastHotkey() },
+  { id: 'mindmap.open', title: 'Карта понятий (глава/этап)', section: 'Навигация', defaultCombo: 'Ctrl+Shift+M', run: () => (typeof openMindmapForContext === 'function' ? openMindmapForContext() : false) },
   { id: 'chat:send', title: 'Отправить сообщение', section: 'Чат', defaultCombo: 'Ctrl+Enter', run: () => sendActiveChat() },
   { id: 'chat:newline', title: 'Перенос строки', section: 'Чат', defaultCombo: 'Shift+Enter', reserved: true, informational: true },
   { id: 'chat:cancel', title: 'Отмена генерации / закрыть панель', section: 'Чат', defaultCombo: 'Escape', reserved: true, run: () => hotkeyEscape() },
@@ -263,7 +264,7 @@ function matchEvent(e) {
 
 /* ---------- Слои и чат ---------- */
 function isHotkeyLayerOpen() {
-  return !!document.querySelector('#cmdk, #hotkeys-help, #focus-overlay, .modal-overlay');
+  return !!document.querySelector('#cmdk, #hotkeys-help, #focus-overlay, #mindmap-modal, .modal-overlay');
 }
 
 function closeHotkeyHelp() {

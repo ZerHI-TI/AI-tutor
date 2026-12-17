@@ -8,6 +8,13 @@ function renderChatTab(root, d) {
     root.appendChild(el(`<div class="chat-context-note"><span class="icon" data-icon="target"></span>Контекст: этап «${escapeHtml(pendingChatContext.itemTitle)}»</div>`));
   }
 
+  const mem = chatMemoryChat(d, 'chat', { save: () => saveDiscipline(d) });
+  const toolbar = el('<div class="chat-toolbar"></div>');
+  if (mem.messages.length > CHAT_KEEP_RECENT) {
+    toolbar.appendChild(chatMemoryToolbarButton(mem, () => renderDiscipline()));
+  }
+  if (toolbar.childNodes.length) root.appendChild(toolbar);
+
   const box = el('<div class="chat-messages"></div>');
   const addMsg = (text, who) => {
     const m = el(`<div class="msg ${who}${who === 'ai' ? ' markdown' : ''}"></div>`);
@@ -17,14 +24,18 @@ function renderChatTab(root, d) {
     box.scrollTop = box.scrollHeight;
     return m;
   };
-  for (const m of d.chat) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
-  if (!d.chat.length) addMsg('Привет! Я ваш тьютор по дисциплине «' + d.name + '». Спрашивайте что угодно по теме.', 'ai');
+  const summaryEl = chatSummaryBanner(mem);
+  if (summaryEl) box.appendChild(summaryEl);
+  for (const m of chatMemoryVisibleMessages(mem)) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
+  if (!mem.messages.length) addMsg('Привет! Я ваш тьютор по дисциплине «' + d.name + '». Спрашивайте что угодно по теме.', 'ai');
 
   const row = el(`<div class="chat-input-row">
     <input id="chat-input" type="text" placeholder="Ваш вопрос..." data-chat-input>
     <button id="chat-send" class="btn primary" data-chat-send><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
   root.appendChild(box);
+  const budgetBanner = chatBudgetBanner();
+  if (budgetBanner) root.appendChild(budgetBanner);
   root.appendChild(row);
 
   const input = row.querySelector('#chat-input');
@@ -49,17 +60,19 @@ function renderChatTab(root, d) {
         if (overdue.length) sys += ` Просроченные темы: ${overdue.map(i => '«' + i.title + '»').join(', ')}. Мягко, но настойчиво напомни о них.`;
       }
       if (ctx) sys += `\nУченик спрашивает в контексте этапа «${ctx.itemTitle}».`;
+      const { promptMessages } = await chatMemoryPrepare(mem);
       const reply = await callAI([
         { role: 'system', content: sys },
-        ...d.chat.slice(-20)
+        ...promptMessages
       ], { role: 'chat', onChunk: partial => {
         thinking.innerHTML = md(partial);
         box.scrollTop = box.scrollHeight;
       } });
       thinking.innerHTML = md(reply);
       d.chat.push({ role: 'assistant', content: reply });
-      d.chat = d.chat.slice(-60);
+      chatMemoryTrim(mem, 60);
       saveDiscipline(d);
+      chatMemoryWarm(mem);
     } catch (e) {
       thinking.textContent = 'Ошибка: ' + e.message;
     }

@@ -23,8 +23,9 @@ function applyAppearance() {
 
 function openSettingsTab(tab) {
   if (tab === 'focus' && typeof renderPomodoroSettings === 'function') renderPomodoroSettings();
+  if (tab === 'usage' && typeof renderUsageSettings === 'function') renderUsageSettings();
   navigate('settings', null, tab);
-  const target = document.getElementById(tab === 'api' ? 'settings-api' : tab === 'focus' ? 'settings-focus' : 'settings-appearance');
+  const target = document.getElementById(tab === 'api' ? 'settings-api' : tab === 'focus' ? 'settings-focus' : tab === 'usage' ? 'settings-usage' : 'settings-appearance');
   if (target && typeof target.scrollIntoView === 'function') {
     try { target.scrollIntoView({ block: 'start' }); } catch { /* не критично */ }
   }
@@ -548,3 +549,143 @@ if (hotkeysResetBtn) {
 }
 
 renderHotkeySettings();
+
+/* ================= Расход ИИ ================= */
+function usageSettingsPriceRows() {
+  const overrides = typeof getUsagePrices === 'function' ? getUsagePrices() : {};
+  const keys = new Set(['_default', ...Object.keys(MODEL_PRICES), ...Object.keys(overrides)]);
+  return [...keys].map(key => {
+    const base = key === '_default' ? { prompt: 0, completion: 0 } : (MODEL_PRICES[key] || { prompt: 0, completion: 0 });
+    const o = overrides[key];
+    return { key, prompt: o ? o.prompt : base.prompt, completion: o ? o.completion : base.completion };
+  });
+}
+
+function renderUsageSettings() {
+  const box = document.getElementById('usage-settings-box');
+  if (!box || typeof getUsageStats !== 'function') return;
+  const day = getUsageStats('day');
+  const month = getUsageStats('month');
+  const budget = getUsageBudget();
+  box.innerHTML = '';
+
+  box.appendChild(el(`<div class="usage-summary">
+    <div class="usage-stat"><div class="disc-meta">Сегодня</div><div class="usage-stat-value">${escapeHtml(fmtTokens(day.totalTokens))} токенов</div><div class="disc-meta">${escapeHtml(fmtUsd(day.costUsd))} · запросов: ${day.calls}${day.estimatedTokens ? ' · оценка: ' + escapeHtml(fmtTokens(day.estimatedTokens)) : ''}</div></div>
+    <div class="usage-stat"><div class="disc-meta">За месяц</div><div class="usage-stat-value">${escapeHtml(fmtTokens(month.totalTokens))} токенов</div><div class="disc-meta">${escapeHtml(fmtUsd(month.costUsd))} · запросов: ${month.calls}</div></div>
+  </div>`));
+
+  const breakdown = el('<div class="usage-breakdown"></div>');
+  const roleRows = Object.entries(month.byRole).sort((a, b) => b[1].totalTokens - a[1].totalTokens);
+  const modelRows = Object.entries(month.byModel).sort((a, b) => b[1].totalTokens - a[1].totalTokens);
+  const makeTable = (title, firstCol, rows, labelFn) => {
+    const wrap = el(`<div class="usage-table-wrap"><div class="disc-meta">${escapeHtml(title)}</div><table class="usage-table"><thead><tr><th>${escapeHtml(firstCol)}</th><th>Токены</th><th>$</th><th>Запросов</th></tr></thead><tbody></tbody></table></div>`);
+    const tb = wrap.querySelector('tbody');
+    if (!rows.length) {
+      tb.appendChild(el('<tr><td colspan="4" class="disc-meta">Пока нет данных за месяц</td></tr>'));
+    } else {
+      for (const [name, v] of rows) {
+        tb.appendChild(el(`<tr><td>${escapeHtml(labelFn(name))}</td><td>${escapeHtml(fmtTokens(v.totalTokens))}</td><td>${escapeHtml(fmtUsd(v.costUsd))}</td><td>${v.calls}</td></tr>`));
+      }
+    }
+    return wrap;
+  };
+  breakdown.appendChild(makeTable('За месяц по ролям', 'Роль', roleRows, name => (typeof usageRoleLabel === 'function' ? usageRoleLabel(name) : name)));
+  breakdown.appendChild(makeTable('За месяц по моделям', 'Модель', modelRows, name => name));
+  box.appendChild(breakdown);
+
+  const budgetGroup = el(`<div class="usage-block">
+    <div class="usage-block-title">Бюджет запросов</div>
+    <p class="hint">0 — без ограничения. При превышении можно предупреждать или блокировать запросы.</p>
+    <div class="usage-form-grid">
+      <label>Дневной лимит, токенов<input id="usage-day-tokens" type="number" min="0" step="1000" value="${budget.dayTokens}"></label>
+      <label>Месячный лимит, токенов<input id="usage-month-tokens" type="number" min="0" step="1000" value="${budget.monthTokens}"></label>
+      <label>Дневной лимит, $<input id="usage-day-usd" type="number" min="0" step="0.01" value="${budget.dayUsd}"></label>
+      <label>Месячный лимит, $<input id="usage-month-usd" type="number" min="0" step="0.01" value="${budget.monthUsd}"></label>
+      <label>Действие<select id="usage-action">
+        <option value="warn"${budget.action === 'warn' ? ' selected' : ''}>Предупреждать</option>
+        <option value="block"${budget.action === 'block' ? ' selected' : ''}>Блокировать запросы</option>
+      </select></label>
+    </div>
+    <div class="controls" style="margin-top:10px">
+      <button id="usage-budget-save" class="btn small primary">Сохранить бюджет</button>
+    </div>
+  </div>`);
+  box.appendChild(budgetGroup);
+  budgetGroup.querySelector('#usage-budget-save').addEventListener('click', () => {
+    saveUsageBudget({
+      dayTokens: +budgetGroup.querySelector('#usage-day-tokens').value,
+      monthTokens: +budgetGroup.querySelector('#usage-month-tokens').value,
+      dayUsd: +budgetGroup.querySelector('#usage-day-usd').value,
+      monthUsd: +budgetGroup.querySelector('#usage-month-usd').value,
+      action: budgetGroup.querySelector('#usage-action').value
+    });
+    showToast('Бюджет сохранён');
+    renderUsageSettings();
+  });
+
+  const priceGroup = el(`<div class="usage-block">
+    <div class="usage-block-title">Цены моделей, $ за 1M токенов</div>
+    <p class="hint">«Общая ставка» применяется к моделям, которых нет в таблице. Ключ — подстрока имени модели (например, gpt-4o-mini).</p>
+    <div class="usage-price-rows"></div>
+    <div class="controls" style="margin-top:8px">
+      <input id="usage-new-model" type="text" placeholder="Новая модель, например my-model">
+      <input id="usage-new-prompt" type="number" min="0" step="0.01" placeholder="prompt $/1M">
+      <input id="usage-new-completion" type="number" min="0" step="0.01" placeholder="completion $/1M">
+      <button id="usage-price-add" class="btn small">Добавить</button>
+    </div>
+    <div class="controls" style="margin-top:10px">
+      <button id="usage-prices-save" class="btn small primary">Сохранить цены</button>
+    </div>
+  </div>`);
+  const rowsBox = priceGroup.querySelector('.usage-price-rows');
+  for (const row of usageSettingsPriceRows()) {
+    rowsBox.appendChild(el(`<div class="usage-price-row" data-price-key="${escapeHtml(row.key)}">
+      <span class="usage-price-name">${row.key === '_default' ? 'Общая ставка (остальные модели)' : escapeHtml(row.key)}</span>
+      <input type="number" min="0" step="0.01" class="usage-price-prompt" value="${row.prompt}" title="prompt $/1M">
+      <input type="number" min="0" step="0.01" class="usage-price-completion" value="${row.completion}" title="completion $/1M">
+    </div>`));
+  }
+  box.appendChild(priceGroup);
+  const readPrices = () => {
+    const out = {};
+    priceGroup.querySelectorAll('.usage-price-row').forEach(row => {
+      out[row.dataset.priceKey] = {
+        prompt: +row.querySelector('.usage-price-prompt').value || 0,
+        completion: +row.querySelector('.usage-price-completion').value || 0
+      };
+    });
+    return out;
+  };
+  priceGroup.querySelector('#usage-price-add').addEventListener('click', () => {
+    const name = priceGroup.querySelector('#usage-new-model').value.trim();
+    if (!name) return;
+    const prices = readPrices();
+    prices[name] = {
+      prompt: +priceGroup.querySelector('#usage-new-prompt').value || 0,
+      completion: +priceGroup.querySelector('#usage-new-completion').value || 0
+    };
+    saveUsagePrices(prices);
+    renderUsageSettings();
+  });
+  priceGroup.querySelector('#usage-prices-save').addEventListener('click', () => {
+    saveUsagePrices(readPrices());
+    showToast('Цены сохранены');
+    renderUsageSettings();
+  });
+
+  const actions = el(`<div class="controls" style="margin-top:14px">
+    <button id="usage-reset" class="btn small danger">Сбросить журнал</button>
+    <button id="usage-open-dashboard" class="btn small">На дашборд</button>
+  </div>`);
+  box.appendChild(actions);
+  actions.querySelector('#usage-reset').addEventListener('click', () => {
+    showConfirmModal('Сбросить журнал расхода?', 'Все записи о запросах к ИИ будут удалены. Бюджет и цены останутся.', () => {
+      resetUsage();
+      renderUsageSettings();
+      showToast('Журнал расхода очищен');
+    });
+  });
+  actions.querySelector('#usage-open-dashboard').addEventListener('click', () => navigate('dashboard'));
+}
+
+renderUsageSettings();

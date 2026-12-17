@@ -126,6 +126,7 @@ function renderTasks(container, tasks, offset = 0, ctx = null) {
           focusedAt = null;
           shownAt = Date.now();
           const graded = await gradeTaskAnswer(t, ans);
+          const wasAccepted = !!t.accepted;
           t.attempts = graded.attempt;
           t.userAnswer = ans;
           t.accepted = graded.accepted;
@@ -135,6 +136,9 @@ function renderTasks(container, tasks, offset = 0, ctx = null) {
             // XP = база за сложность × точность ответа × доля за попытку (1-я = 100%, 2-я = 50%, 3-я = 33%...)
             t.earnedXP = Math.max(1, Math.round(baseXP * t.score / t.attempts));
             if (!t._counted) { t._counted = true; bumpCounter('tasksAccepted'); }
+          }
+          if (!wasAccepted && t.accepted && typeof ctx.onAccepted === 'function') {
+            try { ctx.onAccepted(t); } catch { /* квесты не должны ломать проверку ответа */ }
           }
           if (ctx.topic) {
             updateTopicMastery({ topic: ctx.topic, discId: ctx.discId, score: t.accepted ? t.score : 0, attempts: t.attempts, timeSec, difficulty: t.xp || null, sourceId: t.id });

@@ -52,6 +52,18 @@ function showError(container, e) {
 }
 function fmtDate(d) { return new Date(d).toLocaleDateString('ru-RU'); }
 function startOfDay(ts) { const dt = new Date(ts); dt.setHours(0, 0, 0, 0); return dt.getTime(); }
+/* Русская плюрализация: pluralize(3, ['слово','слова','слов']) → 'слова' */
+function pluralize(n, forms) {
+  const list = Array.isArray(forms) && forms.length >= 3 ? forms : ['', '', ''];
+  const abs = Math.abs(Math.round(Number(n) || 0));
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return list[2];
+  if (mod10 === 1) return list[0];
+  if (mod10 >= 2 && mod10 <= 4) return list[1];
+  return list[2];
+}
+
 function el(html) {
   const t = document.createElement('template');
   t.innerHTML = html.trim();
@@ -311,4 +323,31 @@ function mdInline(text) {
   t = t.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   t = t.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
   return restoreMath(t, spans);
+}
+
+// Лёгкое конфетти без библиотек: 24 DOM-частицы, уважает prefers-reduced-motion
+function fireConfetti() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (typeof document === 'undefined' || !document.body) return false;
+    const layer = document.createElement('div');
+    layer.className = 'confetti-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    const colors = ['var(--accent)', 'var(--good)', 'var(--warn)', '#8b7cf6'];
+    for (let i = 0; i < 24; i++) {
+      const piece = document.createElement('span');
+      piece.className = 'confetti-piece';
+      piece.style.left = (Math.random() * 100).toFixed(1) + '%';
+      piece.style.background = colors[i % colors.length];
+      piece.style.animationDelay = Math.round(Math.random() * 140) + 'ms';
+      piece.style.setProperty('--drift', Math.round(Math.random() * 90 - 45) + 'px');
+      layer.appendChild(piece);
+    }
+    document.body.appendChild(layer);
+    setTimeout(() => layer.remove(), 900);
+    return true;
+  } catch {
+    return false;
+  }
 }

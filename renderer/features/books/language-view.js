@@ -152,7 +152,11 @@ function renderLangTab(root, book) {
     revWs.innerHTML = '';
     if (!es.length) { revWs.appendChild(el('<p class="hint">Нет карточек для повторения — сначала добавьте слова в словарь.</p>')); return; }
     revWs.appendChild(el(`<p class="hint">Переверните каждую карточку, чтобы проверить себя: ${es.length} шт.</p>`));
-    renderFlashcards(revWs, es.map(langEntryToCard), () => bumpCounter('langReviewed'));
+    renderFlashcards(revWs, es.map(langEntryToCard), () => {
+      bumpCounter('langReviewed');
+      if (typeof recordDailyCount === 'function') recordDailyCount('lang');
+      if (typeof achEvent === 'function') achEvent('lang_reviewed');
+    });
   });
   const ankiBtn = el('<button class="btn small">Отправить в Anki</button>');
   const ankiNote = el('<span class="ok-note"></span>');

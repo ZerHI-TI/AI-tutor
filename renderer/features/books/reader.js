@@ -309,9 +309,16 @@ async function renderChapter(root, book) {
   const chText = texts && texts.chapters[idx] ? texts.chapters[idx].text : '';
   const getSys = () => `Ты — дружелюбный AI-тьютор, помогающий разобрать книгу «${book.title}». Сейчас ученик читает главу «${ch.title}». Отвечай по содержанию книги, понятно и по делу, на русском. Контекст главы:\n${truncateText(textForAI(chText), 3000)}`;
 
+  const headRow = el('<div class="chapter-head"></div>');
   const back = el('<button class="btn small"><span class="icon" data-icon="chevron" style="transform:rotate(180deg)"></span>К книге</button>');
   back.addEventListener('click', () => navigate('book', null, 'plan', book.id));
-  root.appendChild(back);
+  headRow.appendChild(back);
+  const mindmapBtn = el('<button class="btn small chapter-mindmap"><span class="icon" data-icon="mindmap"></span>Карта понятий</button>');
+  mindmapBtn.addEventListener('click', () => {
+    if (typeof openMindmap === 'function') openMindmap('chapter', { bookId: book.id, chapterId: ch.id });
+  });
+  headRow.appendChild(mindmapBtn);
+  root.appendChild(headRow);
 
   root.appendChild(el(`<h1>${escapeHtml(ch.title)}</h1>`));
   root.appendChild(el(`<p class="hint">${escapeHtml(book.title)} · чтобы закрыть главу, пройдите тест на ${BOOK_PASS_RATIO}%+. Выделите непонятный фрагмент текста и нажмите «Объяснить»${book.lang ? ' или «Перевести»' + (book.langMode === 'study' ? ', а одно слово можно «Разобрать» и отправить в словарь' : '') : ''} — или спросите в чате внизу.</p>`));
@@ -427,6 +434,9 @@ async function renderChapter(root, book) {
       ch.status = 'done';
       saveBook(book);
       checkBookDone(book);
+      if (typeof recordDailyCount === 'function') recordDailyCount('chapter');
+      if (typeof questEvent === 'function') questEvent('chapter_done');
+      if (typeof achEvent === 'function') achEvent('chapter_done');
     }
     setTimeout(() => { if (current.type === 'book') renderBook(); }, 1500);
   });
@@ -435,6 +445,12 @@ async function renderChapter(root, book) {
 
   // Чат по книге
   const chatBlock = el('<div class="dash-block"><div class="dash-block-title"><span class="icon" data-icon="chat"></span>Спросить о книге</div></div>');
+  const mem = chatMemoryChat(book, 'chat', { save: () => saveBook(book) });
+  if (mem.messages.length > CHAT_KEEP_RECENT) {
+    const bookTools = el('<div class="chat-toolbar"></div>');
+    bookTools.appendChild(chatMemoryToolbarButton(mem, () => renderBook()));
+    chatBlock.appendChild(bookTools);
+  }
   const box = el('<div class="chat-messages"></div>');
   const addMsg = (text, who) => {
     const m = el(`<div class="msg ${who}${who === 'ai' ? ' markdown' : ''}"></div>`);
@@ -444,13 +460,17 @@ async function renderChapter(root, book) {
     box.scrollTop = box.scrollHeight;
     return m;
   };
-  for (const m of book.chat) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
-  if (!book.chat.length) addMsg(`Привет! Спрашивайте что угодно по книге «${book.title}» — поясню, разжую, приведу примеры.`, 'ai');
+  const bookSummaryEl = chatSummaryBanner(mem);
+  if (bookSummaryEl) box.appendChild(bookSummaryEl);
+  for (const m of chatMemoryVisibleMessages(mem)) addMsg(m.content, m.role === 'user' ? 'user' : 'ai');
+  if (!mem.messages.length) addMsg(`Привет! Спрашивайте что угодно по книге «${book.title}» — поясню, разжую, приведу примеры.`, 'ai');
   const row = el(`<div class="chat-input-row">
     <input type="text" placeholder="Вопрос по главе «${escapeHtml(truncateText(ch.title, 40))}»..." data-chat-input>
     <button class="btn primary chat-send-btn" data-chat-send><span class="icon" data-icon="send"></span>Отправить</button>
   </div>`);
   chatBlock.appendChild(box);
+  const bookBudgetBanner = chatBudgetBanner();
+  if (bookBudgetBanner) chatBlock.appendChild(bookBudgetBanner);
   chatBlock.appendChild(row);
   root.appendChild(chatBlock);
 
@@ -465,17 +485,19 @@ async function renderChapter(root, book) {
     bumpCounter('messages');
     const thinking = addMsg('Думаю...', 'ai');
     try {
+      const { promptMessages } = await chatMemoryPrepare(mem);
       const reply = await callAI([
         { role: 'system', content: getSys() },
-        ...book.chat.slice(-20)
+        ...promptMessages
       ], { role: 'chat', onChunk: partial => {
         thinking.innerHTML = md(partial);
         box.scrollTop = box.scrollHeight;
       } });
       thinking.innerHTML = md(reply);
       book.chat.push({ role: 'assistant', content: reply });
-      book.chat = book.chat.slice(-60);
+      chatMemoryTrim(mem, 60);
       saveBook(book);
+      chatMemoryWarm(mem);
     } catch (e) {
       thinking.textContent = 'Ошибка: ' + e.message;
     }

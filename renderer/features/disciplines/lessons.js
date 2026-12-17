@@ -69,7 +69,7 @@ function renderStage(d, item, idx, today) {
   const overdue = item.status !== 'done' && today > item.dueDate;
   const locked = isStageLocked(d, item, today);
   const unlockDate = stageUnlockDate(d, item);
-  const stage = el(`<div class="stage${overdue ? ' overdue' : ''}${item.status === 'done' ? ' done' : ''}${locked ? ' locked' : ''}">
+  const stage = el(`<div class="stage${overdue ? ' overdue' : ''}${item.status === 'done' ? ' done' : ''}${locked ? ' locked' : ''}" data-stage-id="${escapeHtml(item.id)}">
     <div class="stage-top">
       <div class="stage-num">${item.status === 'done' ? '✓' : idx + 1}</div>
       <div class="stage-body">
@@ -89,6 +89,13 @@ function renderStage(d, item, idx, today) {
     navigate('discipline', d.id, 'chat');
   });
   top.appendChild(askBtn);
+  const stageMindmapBtn = el(`<button class="btn small stage-mindmap" title="${locked ? 'Этап ещё не открыт' : 'Карта понятий'}"${locked ? ' disabled' : ''}><span class="icon" data-icon="mindmap"></span>Карта понятий</button>`);
+  stageMindmapBtn.addEventListener('click', () => {
+    if (locked) return;
+    if (typeof mindmapRememberStage === 'function') mindmapRememberStage(d.id, item.id);
+    if (typeof openMindmap === 'function') openMindmap('stage', { discId: d.id, stageId: item.id });
+  });
+  top.appendChild(stageMindmapBtn);
   const delStageBtn = el(`<button class="btn small danger" title="Удалить этап"><span class="icon" data-icon="trash"></span></button>`);
   delStageBtn.addEventListener('click', () => {
     showConfirmModal('Удалить этап?', `Этап «${item.title}» будет удалён из плана.`, () => deleteStage(d.id, item.id));
@@ -102,7 +109,7 @@ function renderStage(d, item, idx, today) {
     for (const st of lessonSteps(d)) {
       const doneStep = st.id === 'test' ? item.status === 'done' : item.lesson[st.id];
       const unlocked = stepUnlocked(d, item, st.id);
-      const btn = el(`<button class="lesson-step${doneStep ? ' completed' : ''}" ${unlocked ? '' : 'disabled'}>
+      const btn = el(`<button class="lesson-step${doneStep ? ' completed' : ''}" data-step="${st.id}" ${unlocked ? '' : 'disabled'}>
         <span class="icon" data-icon="${doneStep ? 'check' : unlocked ? st.icon : 'lock'}"></span>${st.label}
       </button>`);
       if (unlocked) btn.addEventListener('click', () => {
@@ -122,6 +129,41 @@ function renderStage(d, item, idx, today) {
   }
   hydrateIcons(stage);
   return stage;
+}
+
+/* Отложенное открытие этапа/шага после перехода из другого раздела */
+let pendingStageOpen = null;
+
+function requestStageOpen(discId, stageId, stepId = '') {
+  if (!discId || !stageId) return;
+  pendingStageOpen = { discId, stageId, stepId: stepId || '' };
+}
+
+function consumePendingStageOpen(d, root) {
+  if (!pendingStageOpen || !d || pendingStageOpen.discId !== d.id || !root) return false;
+  const req = pendingStageOpen;
+  pendingStageOpen = null;
+  try {
+    let stageEl = null;
+    root.querySelectorAll('.stage').forEach(node => {
+      if (node.dataset && node.dataset.stageId === req.stageId) stageEl = node;
+    });
+    if (!stageEl) return false;
+    if (typeof stageEl.scrollIntoView === 'function') {
+      try { stageEl.scrollIntoView({ block: 'start' }); } catch { /* не критично */ }
+    }
+    if (req.stepId) {
+      let btn = null;
+      stageEl.querySelectorAll('.lesson-step').forEach(node => {
+        if (node.dataset && node.dataset.step === req.stepId) btn = node;
+      });
+      if (btn && !btn.disabled) btn.click();
+    }
+    return true;
+  } catch (e) {
+    if (typeof appLog === 'function') appLog('stage_open_error', e && e.message);
+    return false;
+  }
 }
 
 function workspaceOf(stage) {
@@ -163,6 +205,7 @@ function createRegenPanel(kind, placeholder, confirmTitle, confirmText, onRegene
 
 async function openLessonStep(d, item, stepId, stage, regenNote = '') {
   if (isStageLocked(d, item)) return;
+  if (typeof mindmapRememberStage === 'function') mindmapRememberStage(d.id, item.id);
   const ws = workspaceOf(stage);
   stage._openStep = stepId;
   const s = d.settings;
@@ -343,6 +386,9 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
         reviewed.add(idx);
         item.cardsReviewed = [...reviewed];
         saveDiscipline(d);
+        if (typeof recordDailyCount === 'function') {
+          try { recordDailyCount('card'); } catch { /* счётчик не должен ломать карточки */ }
+        }
         updateStatus();
         if (reviewed.size >= item.cardsData.length && !item.lesson.cards) {
           item.lesson.cards = true;
@@ -468,10 +514,16 @@ async function openLessonStep(d, item, stepId, stage, regenNote = '') {
           item.completedAt = Date.now();
           addJournal(d, `Этап «<strong>${escapeHtml(item.title)}</strong>» закрыт: ${correct}/${total} (попытка №${item.attempts})`, 'pass');
           onStageCompleted(d, item);
+          if (typeof questEvent === 'function') {
+            const stageIdx = d.plan ? d.plan.items.findIndex(x => x.id === item.id) : -1;
+            questEvent('close_stage', 1, { discId: d.id, match: stageIdx >= 0 ? stageIdx : null });
+          }
         } else {
           addJournal(d, `Проверка по теме «<strong>${escapeHtml(item.title)}</strong>» не пройдена: ${correct}/${total}, нужно ${s.passRatio}% (попытка №${item.attempts})`, 'fail');
         }
         saveDiscipline(d);
+        // Закрытие просроченного этапа сразу снимает 15 XP штрафа и даёт бонус
+        if (item.overdueClosed && typeof checkOverduePenalties === 'function') checkOverduePenalties();
         updateMistakesBadge();
         refreshStageLater(d);
       }, { topic: item.title, discId: d.id, discName: d.name, source: 'quiz' });

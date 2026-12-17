@@ -33,7 +33,8 @@ const ICONS = {
   play: '<path d="M7 4v16l13-8z"/>',
   pause: '<path d="M7 4h3v16H7z"/><path d="M14 4h3v16h-3z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
-  focus: '<path d="M4 9V5a1 1 0 0 1 1-1h4"/><path d="M15 4h4a1 1 0 0 1 1 1v4"/><path d="M20 15v4a1 1 0 0 1-1 1h-4"/><path d="M9 20H5a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="12" r="2.5"/>'
+  focus: '<path d="M4 9V5a1 1 0 0 1 1-1h4"/><path d="M15 4h4a1 1 0 0 1 1 1v4"/><path d="M20 15v4a1 1 0 0 1-1 1h-4"/><path d="M9 20H5a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="12" r="2.5"/>',
+  mindmap: '<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7.5 12h4l5-7"/><path d="M11.5 12h1l4 7"/>'
 };
 
 function icon(name) {

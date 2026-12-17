@@ -8,14 +8,66 @@ function cancelActiveAI() {
   if (activeController) activeController.abort();
 }
 
-async function callAI(messages, { json = false, temperature = 0.7, onChunk = null, role = null } = {}) {
+function aiCharsTokens(text) {
+  return Math.ceil(String(text || '').length / 4);
+}
+
+/* usage из ответа провайдера; если его нет — грубая оценка chars/4 */
+function normalizeAIUsage(usage, messages, content) {
+  const u = usage && typeof usage === 'object' ? usage : null;
+  if (u && (u.prompt_tokens != null || u.completion_tokens != null || u.total_tokens != null)) {
+    const promptTokens = Math.max(0, Math.round(Number(u.prompt_tokens) || 0));
+    const completionTokens = Math.max(0, Math.round(Number(u.completion_tokens) || 0));
+    const totalTokens = Math.max(0, Math.round(Number(u.total_tokens) || 0)) || (promptTokens + completionTokens);
+    return { promptTokens, completionTokens, totalTokens, estimated: false };
+  }
+  let promptChars = 0;
+  for (const m of (Array.isArray(messages) ? messages : [])) promptChars += String(m && m.content != null ? m.content : '').length;
+  const promptTokens = Math.ceil(promptChars / 4);
+  const completionTokens = aiCharsTokens(content);
+  return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, estimated: true };
+}
+
+function aiRecordUsage(role, model, usage, messages, content) {
+  try {
+    if (typeof recordUsage !== 'function') return;
+    const u = normalizeAIUsage(usage, messages, content);
+    recordUsage({ role: role || 'chat', model, ...u });
+  } catch (e) {
+    appLog('usage_record_error', e && e.message);
+  }
+}
+
+/* Проверка бюджета перед запросом: block — ошибка и модалка, warn — один тост за период */
+function aiCheckBudget(role, opts) {
+  if (typeof checkBudget !== 'function') return;
+  if (opts && opts.budgetCheck === false) return;
+  const info = checkBudget(role || 'chat');
+  if (info.level === 'ok') return;
+  if (info.level === 'block') {
+    if (typeof consumeBudgetBypassOnce === 'function' && consumeBudgetBypassOnce()) return;
+    appLog('budget_exceeded', `${info.period} ${info.metric}: ${info.used} / ${info.limit} (${role || 'chat'})`);
+    if (typeof showBudgetBlockedModal === 'function') showBudgetBlockedModal(role || 'chat', info);
+    throw new BudgetExceededError(info);
+  }
+  if (info.level === 'warn' && typeof shouldShowBudgetWarn === 'function' && shouldShowBudgetWarn(info)) {
+    const text = (info.period === 'month' ? 'Месячный' : 'Дневной') + ' лимит расхода ИИ превышен';
+    if (typeof showToast === 'function') {
+      showToast(text, { action: { label: 'Настройки', onClick: () => { if (typeof openSettingsTab === 'function') openSettingsTab('usage'); } } });
+    }
+  }
+}
+
+async function callAI(messages, { json = false, temperature = 0.7, onChunk = null, role = null, budgetCheck = true, maxTokens = null, signal = null, meta = false } = {}) {
   // Если лоадер на экране и колбэк не задан — показываем прогресс автоматически
   if (!onChunk && !loader.classList.contains('hidden')) onChunk = loaderChunk;
+
+  aiCheckBudget(role, { budgetCheck });
 
   const rc = getRoleConfig(role);
   // Явный лимит ответа: без него некоторые провайдеры режут ответ на ~1-2K токенов,
   // и длинный JSON обрывается посередине.
-  const body = { model: rc.model, messages, temperature, max_tokens: rc.maxTokens };
+  const body = { model: rc.model, messages, temperature, max_tokens: maxTokens > 0 ? Math.min(+maxTokens, rc.maxTokens) : rc.maxTokens };
   if (json) body.response_format = { type: 'json_object' };
 
   const headers = {
@@ -25,6 +77,12 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
 
   const controller = new AbortController();
   activeController = controller;
+  let externalAbort = null;
+  if (signal) {
+    externalAbort = () => controller.abort();
+    if (signal.aborted) controller.abort();
+    else if (typeof signal.addEventListener === 'function') signal.addEventListener('abort', externalAbort, { once: true });
+  }
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, AI_TIMEOUT_MS);
   const abortError = () => new Error(timedOut
@@ -38,7 +96,7 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
       try {
         res = await fetch(settings.baseUrl + '/chat/completions', {
           method: 'POST', headers, signal: controller.signal,
-          body: JSON.stringify({ ...body, stream: true })
+          body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } })
         });
         if (!res.ok || !res.body || !res.body.getReader) res = null;
       } catch (e) {
@@ -68,14 +126,15 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
       // у reasoning-моделей текст ответа идёт в reasoning_content — берём как фолбэк
       const content = msg.content || msg.reasoning_content || msg.reasoning;
       if (!content) throw new Error('Пустой ответ от модели.');
+      aiRecordUsage(role, rc.model, data.usage, messages, content);
       recordActivity();
-      return content;
+      return meta ? { content, finishReason: data.choices?.[0]?.finish_reason || null, usage: data.usage || null } : content;
     }
 
     // Читаем SSE-поток
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buf = '', content = '', reasoning = '';
+    let buf = '', content = '', reasoning = '', streamUsage = null, finishReason = null;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -89,7 +148,9 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
         if (payload === '[DONE]') continue;
         try {
           const j = JSON.parse(payload);
+          if (j.usage) streamUsage = j.usage;
           const ch = j.choices?.[0] || {};
+          if (ch.finish_reason) finishReason = ch.finish_reason;
           const delta = ch.delta || ch.message || {};
           const d = delta.content || '';
           if (d) { content += d; onChunk(content); }
@@ -99,13 +160,17 @@ async function callAI(messages, { json = false, temperature = 0.7, onChunk = nul
     }
     if (!content && reasoning) content = reasoning;
     if (!content) throw new Error('Пустой ответ от модели.');
+    aiRecordUsage(role, rc.model, streamUsage, messages, content);
     recordActivity();
-    return content;
+    return meta ? { content, finishReason, usage: streamUsage } : content;
   } catch (e) {
     if (controller.signal.aborted && !/отменена|не ответила/.test(e.message)) throw abortError();
     throw e;
   } finally {
     clearTimeout(timer);
+    if (signal && externalAbort && typeof signal.removeEventListener === 'function') {
+      try { signal.removeEventListener('abort', externalAbort); } catch { /* слушатель уже снят */ }
+    }
     if (activeController === controller) activeController = null;
   }
 }

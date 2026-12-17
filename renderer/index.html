@@ -156,6 +156,12 @@
           <div id="update-msg" class="settings-msg"></div>
         </div>
 
+        <div class="settings-group" id="settings-usage" style="margin-top:24px;max-width:680px">
+          <h3>Расход ИИ</h3>
+          <p class="hint">Журнал запросов к ИИ и лимиты расхода. Данные хранятся только на этом компьютере; при отсутствии usage от провайдера токены оцениваются по длине текста.</p>
+          <div id="usage-settings-box"></div>
+        </div>
+
         <div class="settings-group" style="margin-top:24px;max-width:540px">
           <h3>Резервная копия</h3>
           <p class="hint">Полный экспорт дисциплин, прогресса и настроек в JSON-файл (без API-ключа). Импорт заменяет текущие данные.</p>
@@ -209,13 +215,19 @@
   <script src="core/ui.js"></script>
   <script src="core/undo.js"></script>
   <script src="core/calendar.js"></script>
+  <script src="core/usage.js"></script>
+  <script src="core/chat-memory.js"></script>
   <script src="core/notifications.js"></script>
+  <script src="core/quests.js"></script>
+  <script src="core/past-you.js"></script>
   <script src="components/anki.js"></script>
   <script src="core/navigation.js"></script>
   <script src="core/pomodoro.js"></script>
   <script src="core/cmdk.js"></script>
   <script src="core/hotkeys.js"></script>
   <script src="components/content.js"></script>
+  <script src="vendor/mermaid/mermaid.min.js"></script>
+  <script src="components/mindmap.js"></script>
   <script src="features/profile.js"></script>
   <script src="features/dashboard.js"></script>
   <script src="features/calendar.js"></script>

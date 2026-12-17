@@ -145,7 +145,8 @@ function renderPractice() {
           }
           updateMistakesBadge();
         },
-        onDelete: (t) => removePracticeTask([session], t)
+        onDelete: (t) => removePracticeTask([session], t),
+        onAccepted: () => { if (typeof questEvent === 'function') questEvent('practice_answer'); }
       };
       hideLoader();
       renderTasks(listBox, tasks, 0, ctx);
@@ -190,7 +191,8 @@ function renderPractice() {
         }
         updateMistakesBadge();
       },
-      onDelete: (t) => removePracticeTask([last], t)
+      onDelete: (t) => removePracticeTask([last], t),
+      onAccepted: () => { if (typeof questEvent === 'function') questEvent('practice_answer'); }
     };
     renderTasks(listBox, last.tasks, 0, ctx);
 
@@ -249,7 +251,8 @@ function renderPractice() {
             }
             updateMistakesBadge();
           },
-          onDelete: (t) => removePracticeTask(g.sessions, t)
+          onDelete: (t) => removePracticeTask(g.sessions, t),
+          onAccepted: () => { if (typeof questEvent === 'function') questEvent('practice_answer'); }
         };
         renderTasks(gList, allTasks, 0, gCtx);
 

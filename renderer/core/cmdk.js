@@ -248,9 +248,56 @@ function buildCommands() {
     run: () => cmdkOpenSettings('appearance')
   });
   add('Действия', {
+    id: 'action:chat-summarize', title: 'Сжать историю активного чата', hint: 'Чат → Сжать историю', icon: 'refresh',
+    keywords: 'сжать сжать историю суммаризация сводка чат контекст',
+    run: () => {
+      const target = typeof getActiveSummaryTarget === 'function' ? getActiveSummaryTarget() : null;
+      if (!target) {
+        if (typeof showToast === 'function') showToast('Откройте чат, историю которого нужно сжать');
+        return;
+      }
+      if (typeof showConfirmModal !== 'function') return;
+      showConfirmModal('Сжать историю?', 'Старые сообщения в ' + target.label + ' будут заменены краткой сводкой. Последние сообщения останутся как есть.', async () => {
+        const res = await chatMemorySummarizeNow(target.chat);
+        if (res && res.changed) {
+          if (typeof showToast === 'function') showToast('История свёрнута');
+          if (target.rerender) target.rerender();
+        } else if (res && res.noop) {
+          if (typeof showToast === 'function') showToast('Сжимать пока нечего');
+        }
+      });
+    }
+  });
+  add('Действия', {
     id: 'action:backup-export', title: 'Экспортировать бэкап', hint: 'Действие → Бэкап', icon: 'download',
     keywords: 'экспортировать бэкап резервная копия скачать json',
     run: () => { if (typeof exportBackup === 'function') exportBackup(); }
+  });
+  add('Действия', {
+    id: 'action:quests-today', title: 'Квесты дня', hint: 'Дашборд → Квесты', icon: 'target',
+    keywords: 'квесты задания дня цели',
+    run: () => {
+      if (typeof requestDashboardFocus === 'function') requestDashboardFocus('#dash-quests');
+      cmdkNavigate('dashboard');
+    }
+  });
+  add('Действия', {
+    id: 'action:past-you-week', title: 'Прошлый ты: неделя', hint: 'Дашборд → Прошлый ты', icon: 'refresh',
+    keywords: 'прошлый ты неделя сравнение прогресс',
+    run: () => {
+      if (typeof setPastYouRange === 'function') setPastYouRange('week');
+      if (typeof requestDashboardFocus === 'function') requestDashboardFocus('#dash-past-you');
+      cmdkNavigate('dashboard');
+    }
+  });
+  add('Действия', {
+    id: 'action:past-you-month', title: 'Прошлый ты: месяц', hint: 'Дашборд → Прошлый ты', icon: 'refresh',
+    keywords: 'прошлый ты месяц сравнение прогресс',
+    run: () => {
+      if (typeof setPastYouRange === 'function') setPastYouRange('month');
+      if (typeof requestDashboardFocus === 'function') requestDashboardFocus('#dash-past-you');
+      cmdkNavigate('dashboard');
+    }
   });
   add('Действия', {
     id: 'action:mistakes-review', title: 'Повторить ошибки (SRS)', hint: 'Действие → SRS', icon: 'refresh',
@@ -277,6 +324,23 @@ function buildCommands() {
       keywords: `календарь авто распределить план сроки этапы ${d.name}`,
       run: () => { if (typeof openAutoDistributeModal === 'function') openAutoDistributeModal(d.id); }
     });
+  }
+  if (typeof current !== 'undefined' && current && current.type === 'book' && current.bookId && current.chapterId) {
+    add('Действия', {
+      id: 'action:mindmap-chapter', title: 'Карта понятий: текущая глава', hint: 'Книга → Глава → Карта понятий', icon: 'mindmap',
+      keywords: 'карта понятий mindmap глава книга схема конспект',
+      run: () => { if (typeof openMindmap === 'function') openMindmap('chapter', { bookId: current.bookId, chapterId: current.chapterId }); }
+    });
+  }
+  if (typeof current !== 'undefined' && current && current.type === 'discipline' && current.tab === 'plan') {
+    const mapCtx = typeof getMindmapContext === 'function' ? getMindmapContext() : null;
+    if (mapCtx && mapCtx.kind === 'stage') {
+      add('Действия', {
+        id: 'action:mindmap-stage', title: 'Карта понятий: этап', hint: 'Дисциплина → Этап → Карта понятий', icon: 'mindmap',
+        keywords: 'карта понятий mindmap этап план схема конспект',
+        run: () => { if (typeof openMindmap === 'function') openMindmap('stage', mapCtx); }
+      });
+    }
   }
   add('Действия', {
     id: 'action:theme-light', title: 'Светлая тема', hint: 'Тема → Светлая', icon: 'sparkles',

@@ -53,6 +53,7 @@ function renderExamTab(root, d) {
         d.exam = { score: correct, total, pct, passed, date: Date.now() };
         saveDiscipline(d);
         if (passed) onCourseCompleted(d);
+        if (typeof achEvent === 'function') achEvent('exam_passed', { pct, discId: d.id });
         addJournal(d, passed
           ? `Сдан итоговый экзамен по «<strong>${escapeHtml(d.name)}</strong>»: ${pct}%`
           : `Экзамен не сдан: ${pct}% (нужно ${s.passRatio}%)`, passed ? 'pass' : 'fail');

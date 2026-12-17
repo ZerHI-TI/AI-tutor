@@ -170,7 +170,7 @@ const notifications = {
     for (const d of store.disciplines) {
       if (!d.plan) continue;
       for (const it of d.plan.items) {
-        if (it.status === 'done' || it.overduePenalized) continue;
+        if (it.status === 'done' || it.overduePenalized || it.overdueClosed) continue;
         if (now > it.dueDate) list.push({ d, it });
       }
     }

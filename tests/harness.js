@@ -17,10 +17,17 @@ const EXPORTED = [
   'validatePlanItems', 'validateQuestions', 'validateCards', 'validateTasks',
   'exportBackup', 'importBackup', 'cancelActiveAI', 'notifyError', 'applyAppearance',
   'getAch', 'saveAch', 'unlockAchievement', 'themeLevel', 'addThemeXP', 'removeTotalXP', 'checkOverduePenalties',
+  'checkReturnedAchievement', 'achXP',
+  'questEvent', 'getQuests', 'saveQuests', 'importQuests', 'questDayKey', 'questWeekKey', 'questRoll', 'seededShuffle',
+  'renderQuestsCard', 'QUESTS_KEY', 'QUEST_POOL_DAILY', 'QUEST_POOL_WEEKLY',
+  'getPeriodSummary', 'compareWithPast', 'pastYouPeriod', 'getPastYouRange', 'setPastYouRange', 'renderPastYouCard',
+  'getAchievementCollection', 'achEvent', 'addQuestXP', 'requestDashboardFocus',
   'generateDiscAchievements', 'openDiscTheme', 'checkBonusAchievements', 'onProjectCompleted', 'pickClosestDisc',
   'totalXP', 'rankInfo', 'bumpCounter', 'checkStreakAchievements', 'onStageCompleted',
   'onCourseCompleted', 'getProfile', 'saveProfile', 'renderProfile', 'GENERIC_ACHIEVEMENTS',
-  'THEME_LEVEL_XP', 'LEVEL_NAMES',
+  'THEME_LEVEL_XP', 'LEVEL_NAMES', 'pluralize',
+  'DISCIPLINE_RANKS', 'achProgress', 'achCounterProgress', 'achAlmostDone', 'disciplineRankProgress',
+  'achBarHTML', 'ACH_COUNTER_UNITS', 'ACH_ALMOST_DONE_MIN_RATIO',
   'detectStructure', 'splitIntoSections', 'decodeTextFile', 'bookUnderstanding',
   'store_books', 'saveBook', 'getBook', 'deleteBook', 'bookTextStore', 'checkBookDone', 'cleanBookTitle',
   'renderBooks', 'renderBook', 'BOOK_PASS_RATIO',
@@ -36,6 +43,11 @@ const EXPORTED = [
   'getAdaptiveDifficulty', 'buildAdaptivePrompt', 'masteryLevelLabel', 'SRS_INTERVALS_MS', 'SRS_MASTERED_STAGE',
   'renderMistakes', 'gradeTaskAnswer', 'updateMistakesBadge',
   'safeSet', 'removeDisciplineMastery', 'removeDisciplineMistakes', 'removeTopicMasterySource', 'removeTopicMistakes',
+  'getDailyLog', 'saveDailyLog', 'sanitizeDailyLog', 'recordDailyCount', 'getDailyCount', 'getReviewsToday', 'getCardsToday',
+  'getEveningSummaryDate', 'markEveningSummaryShown',
+  'getDashboardDayStats', 'buildNowActions', 'getEveningSummary', 'winsToastOnProgress', 'renderNowCard', 'renderWinsCard',
+  'openEveningSummary', 'maybeAutoShowEveningSummary', 'dashShortText', 'DASH_WIN_METRICS',
+  'requestStageOpen', 'consumePendingStageOpen', 'fireConfetti',
   'removePracticeTask', 'store_practice', 'renderExamTab', 'renderChatTab', 'renderDiscSettingsTab',
   'comboNumberField', 'renderCertificate', 'renderDiscipline', 'loadNotifConfig',
   'openCommandPalette', 'closeCommandPalette', 'toggleCommandPalette',
@@ -59,14 +71,19 @@ const EXPORTED = [
   'pomodoroLogSession', 'pomodoroFocusStreak', 'pomodoroShiftDateKey', 'pomodoroRegisterAchievements',
   'getFocusStats', 'getFocusToday', 'pomodoroEnsureAudio', 'pomodoroPlaySound', 'pomodoroToast',
   'pomodoroNotify', 'applyPomodoroImport',
+  'POMODORO_STREAK_KEY', 'POMODORO_STREAK_FREEZES_CAP', 'pomodoroStreakDefaults', 'pomodoroValidDayKey', 'pomodoroDayDiff',
+  'pomodoroSanitizeStreakState', 'getPomodoroStreak', 'savePomodoroStreak', 'pomodoroActiveDays', 'getFreezesState',
+  'applyPendingFreezes', 'pomodoroStreakCurrent', 'recomputeStreak', 'getStreakState', 'pomodoroTrackStreak',
   'pomodoroFormatTime', 'renderPomodoroWidget', 'updatePomodoroWidget', 'openPomodoroOverlay',
   'closePomodoroOverlay', 'togglePomodoroFocus', 'updatePomodoroOverlay', 'pomodoroUpdateTitle',
   'renderPomodoroSettings', 'renderPomodoroCard', 'pomodoroInitUI',
+  'pomodoroStreakText', 'updatePomodoroStreakTooltip', 'renderPomodoroFreezes', 'pomodoroMaybeReturnToast',
   'calendarToday', 'dayKey', 'parseDayKey', 'addDays', 'addWorkDays', 'workdayCount', 'calendarDayCount',
   'isWorkday', 'nextWorkday', 'getWeekStart', 'getWeekDays', 'getMonthGrid',
   'DEFAULT_CALENDAR_SETTINGS', 'getCalendarSettings', 'setCalendarSettings',
   'stageDueKey', 'stageUnlockKey', 'stageStarted', 'dayStartTs', 'dayEndTs',
   'collectStageEntries', 'getStagesForDay', 'getUndatedStages', 'getWeekLoad', 'getMonthLoad', 'countOverdueStages',
+  'computeXpPenalty', 'getOverduePenalties', 'markOverdueRecovered', 'markComebackBonus',
   'planStageMove', 'setStageDueDate', 'recomputeUnlockChain', 'applyStageChanges',
   'undoLastCalendarChange', 'calendarUndoDepth', 'autoDistributePlan', 'applyAutoDistribute',
   'checkCalendarAchievements',
@@ -74,8 +91,30 @@ const EXPORTED = [
   'openStageDateEditor', 'openAutoDistributeModal', 'renderCalendarSettings',
   'updateCalendarBadge', 'calendarToast', 'calendarShiftPeriod', 'calendarGoToday', 'refreshCalendarRelated',
   'calendarWeekTitle', 'calendarMonthTitle', 'renderWeekCard',
-  'Undo', 'showToast', 'deleteBookSoft', 'deleteStage', 'deleteFlashcard', 'undoRefreshUI', 'undoRunLastHotkey',
+  'Undo', 'showToast', 'deleteBookSoft',
+  'USAGE_LOG_KEY', 'USAGE_BUDGET_KEY', 'USAGE_PRICES_KEY', 'USAGE_LOG_LIMIT', 'USAGE_LOG_DAYS',
+  'MODEL_PRICES', 'DEFAULT_USAGE_BUDGET', 'BudgetExceededError',
+  'getUsageLog', 'getUsageBudget', 'saveUsageBudget', 'getUsagePrices', 'saveUsagePrices',
+  'usagePriceFor', 'usageCost', 'recordUsage', 'getUsageStats', 'checkBudget', 'getUsageToday',
+  'resetUsage', 'applyUsageImport', 'fmtTokens', 'fmtUsd', 'normalizeAIUsage', 'consumeBudgetBypassOnce',
+  'CHAT_SUMMARY_THRESHOLD', 'CHAT_CONTEXT_TOKEN_LIMIT', 'CHAT_KEEP_RECENT',
+  'chatMemoryEstimateTokens', 'chatMemoryChat', 'chatMemoryNeedsSummary', 'chatMemorySummarize',
+  'chatMemorySummarizeNow', 'chatMemoryPrepare', 'chatMemoryTrim', 'chatMemoryVisibleMessages',
+  'chatSummaryBanner', 'chatBudgetBanner', 'renderUsageCard', 'renderUsageSettings',
+  'getActiveSummaryTarget', 'deleteStage', 'deleteFlashcard', 'undoRefreshUI', 'undoRunLastHotkey',
   'UNDO_LIMIT', 'UNDO_TEXT_TTL_MS', 'recomputeStageUnlockChain',
+  'getMermaid', 'validateMindmap', 'store_mindmaps', 'getMindmaps', 'saveMindmap', 'deleteMindmap',
+  'MINDMAPS_KEY', 'MINDMAPS_LIMIT', 'mindmapKey', 'mindmapTrimText', 'buildMindmapPrompts',
+  'mindmapLoadSource', 'mindmapThemeName', 'mindmapSanitizeTitle', 'mindmapFileName',
+  'downloadMindmapSvg', 'downloadMindmapPng', 'copyMindmapSource', 'mindmapRememberStage', 'mindmapForgetStage',
+  'getMindmapContext', 'openMindmapForContext', 'openMindmap', 'closeMindmap', 'generateMindmap', 'cancelMindmap',
+  'mindmapZoom', 'mindmapResetView', 'mindmapRenderSvg', 'mindmapParseTree', 'mindmapSubtreeLabels',
+  'mindmapNormalizeMindmap', 'mindmapCleanLabel', 'mindmapExtractLabel', 'mindmapNodeDescription',
+  'mindmapIndentLevels', 'mindmapIndentDepth', 'mindmapIndentDepths', 'mindmapParseSource', 'mindmapStripNotes',
+  'mindmapSourceHash', 'mindmapHashString', 'mindmapSubtreeIndices', 'mindmapSearchNext',
+  'mindmapTakeForPrefix', 'mindmapTakeKeys', 'mindmapDeleteForPrefix', 'mindmapRestore', 'mindmapPruneOrphans',
+  'mindmapFitView', 'mindmapSvgElementSize', 'mindmapFixNodeLabels', 'mindmapCenterNodeLabel', 'mindmapFitNodeLabel', 'mindmapThemeVariables', 'extractMindmapNotes',
+  'MINDMAP_SOURCE_LIMIT', 'MINDMAP_SYSTEM_PROMPT', 'MINDMAP_MIN_NODES', 'MINDMAP_MIN_ZOOM', 'MINDMAP_MAX_ZOOM',
 ];
 
 function createApp(fetchImpl, options = {}) {
@@ -149,7 +188,7 @@ function createApp(fetchImpl, options = {}) {
   const rendererDir = path.join(__dirname, '..', 'renderer');
   const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)]
     .map(match => match[1])
-    .filter(src => !src.startsWith('../node_modules/'));
+    .filter(src => !src.startsWith('../node_modules/') && !src.startsWith('vendor/mermaid/'));
   if (scripts.at(-1) !== 'app.js') throw new Error('Не найдены скрипты рендерера в index.html');
   const context = vm.createContext(sandbox);
   for (const script of scripts) {
@@ -166,7 +205,7 @@ function aiResponse(payload) {
   const content = typeof payload === 'string' ? payload : JSON.stringify(payload);
   return async () => ({
     ok: true,
-    json: async () => ({ choices: [{ message: { content } }] }),
+    json: async () => ({ choices: [{ message: { content } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
     text: async () => content
   });
 }
