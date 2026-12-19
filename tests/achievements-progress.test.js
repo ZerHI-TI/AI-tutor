@@ -71,7 +71,7 @@ test('achProgress: секретная неразблокированная ск�
 test('achCounterProgress: только счётчиковые, с прогрессом каждой', () => {
   const { app } = createApp();
   const list = app.achCounterProgress({ counters: { langWords: 13, langReviewed: 40 } });
-  assert.strictEqual(list.length, 19);
+  assert.strictEqual(list.length, app.GENERIC_ACHIEVEMENTS.filter(a => a.counter).length);
   assert.ok(!list.some(p => p.id === 'first_disc'));
   const collector = list.find(p => p.id === 'lang_words_50');
   assert.strictEqual(collector.current, 13);

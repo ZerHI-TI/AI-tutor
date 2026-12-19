@@ -170,6 +170,54 @@ document.getElementById('backup-file').addEventListener('change', async (e) => {
   });
 });
 
+/* ---------- Синхронизация с VS Code (страница настроек) ---------- */
+function exportSyncForVSCode() {
+  const data = buildSyncDocument();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'sync.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  return data;
+}
+
+function importSyncFromVSCode(data) {
+  return applySyncDocument(data);
+}
+
+const syncExportBtn = document.getElementById('sync-export');
+if (syncExportBtn) syncExportBtn.addEventListener('click', exportSyncForVSCode);
+const syncImportBtn = document.getElementById('sync-import');
+if (syncImportBtn) {
+  syncImportBtn.addEventListener('click', () => {
+    document.getElementById('sync-file').click();
+  });
+}
+const syncFileInput = document.getElementById('sync-file');
+if (syncFileInput) {
+  syncFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      showConfirmModal('Ошибка импорта', 'Файл не читается как JSON.', () => {});
+      return;
+    }
+    showConfirmModal('Импортировать синхронизацию из VS Code?', 'Данные из файла будут объединены с текущими: мастерство, ошибки, расход, сессии и достижения не потеряются.', () => {
+      try {
+        importSyncFromVSCode(data);
+        location.reload();
+      } catch (err) {
+        notifyError('Ошибка импорта: ' + err.message);
+      }
+    });
+  });
+}
+
 /* ---------- Логи (страница настроек) ---------- */
 const LOG_KIND_LABELS = {
   json_parse_fail: 'Невалидный JSON от модели',

@@ -78,7 +78,10 @@ const GENERIC_ACHIEVEMENTS = [
   { id: 'bookworm', icon: 'book', name: 'Три главы за вечер', desc: 'Закрыть 3 главы за один день', secret: true, hint: 'Три главы за вечер' },
   { id: 'deep_focus', icon: 'focus', name: 'Час тишины', desc: 'Провести сессию фокуса от 60 минут без пауз', secret: true, hint: 'Час без единого тика' },
   { id: 'daily_perfect', icon: 'target', name: 'Перфекционист дня', desc: 'Закрыть оба дневных квеста' },
-  { id: 'returned', icon: 'refresh', name: 'Вернулся', desc: 'Вернуться после паузы или закрыть просроченный этап', xp: 20 }
+  { id: 'returned', icon: 'refresh', name: 'Вернулся', desc: 'Вернуться после паузы или закрыть просроченный этап', xp: 20 },
+  { id: 'code_first_review', icon: 'code', name: 'Первый коммит', desc: 'Провести первое ревью кода в VS Code' },
+  { id: 'code_clean', icon: 'check', name: 'Чистый код', desc: 'Пять ревью кода без замечаний', counter: 'codeCleanReviews', threshold: 5 },
+  { id: 'code_surgeon', icon: 'target', name: 'Хирург', desc: 'Десять принятых решений подряд в VS Code', counter: 'codeAcceptedStreak', threshold: 10 }
 ];
 
 /* Подписи единиц счётчиков в трёх формах для pluralize: 1 / 2–4 / 5+ */
@@ -128,7 +131,7 @@ function defaultAchState() {
     thematic: {},   // { [discId]: { themes: [{id, title, desc, itemIdxs, xp, sources, locked}], bonus: [{id, title, desc, afterStages, unlocked}], reserve, createdAt } }
     unlocked: {},   // { [achId]: timestamp }
     projectAch: [], // ачивки за завершённые проекты: [{id, name, desc, icon, ts}]
-    counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null, pomodoroSessions: 0, pomodoroFocusMin: 0, pomodoroStreak: 0, mindmapsBuilt: 0 },
+    counters: { messages: 0, tasksAccepted: 0, stagesCompleted: 0, materials: 0, cardsReviewed: 0, examsPassed: 0, satWeek: null, sunWeek: null, pomodoroSessions: 0, pomodoroFocusMin: 0, pomodoroStreak: 0, mindmapsBuilt: 0, codeReviews: 0, codeCleanReviews: 0, codeAcceptedStreak: 0 },
     events: [],     // лента: [{date, text, kind}]
     lastActive: null,
     xpPenalty: 0,   // пересчитываемый штраф XP за просроченные этапы (вычитается из общего XP)

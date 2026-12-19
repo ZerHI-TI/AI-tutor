@@ -172,6 +172,16 @@
           </div>
         </div>
 
+        <div class="settings-group" style="margin-top:24px;max-width:540px" id="sync-settings">
+          <h3>Синхронизация с VS Code</h3>
+          <p class="hint">Обмен прогрессом с VS Code-плагином через файл <code>.ai-tutor/sync.json</code>. Экспорт сохраняет файл для плагина, импорт объединяет данные из файла с текущими (без API-ключа).</p>
+          <div class="controls" style="margin-bottom:0">
+            <button id="sync-export" class="btn small"><span class="icon" data-icon="download"></span>Экспорт для VS Code</button>
+            <button id="sync-import" class="btn small">Импорт из VS Code</button>
+            <input id="sync-file" type="file" accept=".json,application/json" class="hidden">
+          </div>
+        </div>
+
         <div class="settings-group" style="margin-top:24px;max-width:540px" id="notifications-settings">
           <h3>Уведомления</h3>
           <p class="hint">Нативные уведомления ОС о просроченных этапах, задачах на сегодня и практике.</p>
@@ -245,6 +255,7 @@
   <script src="features/books/language-view.js"></script>
   <script src="features/books/reader.js"></script>
   <script src="core/backup.js"></script>
+  <script src="core/sync.js"></script>
   <script src="features/settings.js"></script>
   <script src="features/practice.js"></script>
   <script src="features/mistakes.js"></script>

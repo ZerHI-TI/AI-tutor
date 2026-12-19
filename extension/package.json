@@ -1,0 +1,384 @@
+{
+  "name": "ai-tutor-vscode",
+  "displayName": "AI-тютор",
+  "description": "VS Code-практика AI-тьютора: объяснения, ревью, задачи, SRS и Pomodoro",
+  "version": "0.3.0",
+  "publisher": "ai-tutor",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Education",
+    "Other"
+  ],
+  "keywords": [
+    "ai",
+    "tutor",
+    "learning",
+    "srs",
+    "pomodoro"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p . && node scripts/copy-assets.js && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js",
+    "watch": "tsc -w -p .",
+    "test:unit": "npm run compile && mocha \"out/test/unit/**/*.test.js\"",
+    "test": "npm run test:unit",
+    "test:integration": "npm run compile && node ./out/test/integration/runTest.js",
+    "package": "npm run compile && vsce package"
+  },
+  "dependencies": {
+    "katex": "^0.16.11"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "mocha": "^10.8.2",
+    "typescript": "^5.7.2"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiTutor.explainSelection",
+        "title": "AI-тютор: объяснить выделение"
+      },
+      {
+        "command": "aiTutor.reviewFile",
+        "title": "AI-тютор: ревью файла"
+      },
+      {
+        "command": "aiTutor.checkSolution",
+        "title": "AI-тютор: проверить решение"
+      },
+      {
+        "command": "aiTutor.startPractice",
+        "title": "AI-тютор: начать практику"
+      },
+      {
+        "command": "aiTutor.repeatMistake",
+        "title": "AI-тютор: повторить ошибку"
+      },
+      {
+        "command": "aiTutor.focus.toggle",
+        "title": "AI-тютор: старт/пауза Pomodoro"
+      },
+      {
+        "command": "aiTutor.openMistakes",
+        "title": "AI-тютор: открыть ошибки"
+      },
+      {
+        "command": "aiTutor.syncNow",
+        "title": "AI-тютор: синхронизировать сейчас"
+      },
+      {
+        "command": "aiTutor.importBackup",
+        "title": "AI-тютор: импортировать бэкап Electron"
+      },
+      {
+        "command": "aiTutor.exportBackup",
+        "title": "AI-тютор: экспортировать бэкап для Electron"
+      },
+      {
+        "command": "aiTutor.configureApiKey",
+        "title": "AI-тютор: задать API-ключ"
+      },
+      {
+        "command": "aiTutor.setup",
+        "title": "AI-тютор: настроить API"
+      },
+      {
+        "command": "aiTutor.testConnection",
+        "title": "AI-тютор: проверить соединение"
+      },
+      {
+        "command": "aiTutor.clearApiKey",
+        "title": "AI-тютор: удалить API-ключ"
+      },
+      {
+        "command": "aiTutor.applyHotkeys",
+        "title": "AI-тютор: применить горячие клавиши"
+      },
+      {
+        "command": "aiTutor.openLine",
+        "title": "AI-тютор: перейти к строке"
+      },
+      {
+        "command": "aiTutor.showLog",
+        "title": "AI-тютор: показать лог"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "aiTutor.explainSelection",
+          "when": "editorHasSelection",
+          "group": "aiTutor@1"
+        },
+        {
+          "command": "aiTutor.reviewFile",
+          "group": "aiTutor@2"
+        },
+        {
+          "command": "aiTutor.checkSolution",
+          "group": "aiTutor@3"
+        },
+        {
+          "command": "aiTutor.startPractice",
+          "group": "aiTutor@4"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "aiTutor.reviewFile",
+          "group": "navigation@9"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "aiTutor.repeatMistake",
+          "when": "view == aiTutor.mistakes",
+          "group": "navigation@1"
+        },
+        {
+          "command": "aiTutor.syncNow",
+          "when": "view == aiTutor.mistakes",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "aiTutor.explainSelection",
+        "key": "ctrl+alt+e",
+        "mac": "cmd+alt+e",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "aiTutor.reviewFile",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "aiTutor.checkSolution",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "aiTutor.startPractice",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t"
+      },
+      {
+        "command": "aiTutor.repeatMistake",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m"
+      },
+      {
+        "command": "aiTutor.focus.toggle",
+        "key": "ctrl+alt+shift+p",
+        "mac": "cmd+alt+shift+p"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aiTutor",
+          "title": "AI-тютор",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "aiTutor": [
+        {
+          "id": "aiTutor.mistakes",
+          "name": "AI-тютор",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AI-тютор",
+      "properties": {
+        "aiTutor.apiBase": {
+          "type": "string",
+          "default": "",
+          "description": "Base URL OpenAI-совместимого API. Пусто — https://api.openai.com/v1"
+        },
+        "aiTutor.model": {
+          "type": "string",
+          "default": "",
+          "description": "Основная модель. Пусто — gpt-4o-mini"
+        },
+        "aiTutor.roles.codeReview": {
+          "type": "object",
+          "default": {
+            "model": "",
+            "maxTokens": 2048
+          },
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "maxTokens": {
+              "type": "number"
+            }
+          }
+        },
+        "aiTutor.roles.codeExplain": {
+          "type": "object",
+          "default": {
+            "model": "",
+            "maxTokens": 1500
+          },
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "maxTokens": {
+              "type": "number"
+            }
+          }
+        },
+        "aiTutor.roles.codeTask": {
+          "type": "object",
+          "default": {
+            "model": "",
+            "maxTokens": 4096
+          },
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "maxTokens": {
+              "type": "number"
+            }
+          }
+        },
+        "aiTutor.roles.codeTest": {
+          "type": "object",
+          "default": {
+            "model": "",
+            "maxTokens": 2048
+          },
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "maxTokens": {
+              "type": "number"
+            }
+          }
+        },
+        "aiTutor.sync.enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "aiTutor.sync.file": {
+          "type": "string",
+          "default": ".ai-tutor/sync.json"
+        },
+        "aiTutor.sync.conflict": {
+          "type": "string",
+          "enum": [
+            "newest",
+            "prefer-electron",
+            "prefer-vscode"
+          ],
+          "default": "newest"
+        },
+        "aiTutor.sync.debounceMs": {
+          "type": "number",
+          "default": 500,
+          "minimum": 0
+        },
+        "aiTutor.budget.dailyUsd": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "aiTutor.budget.monthlyUsd": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "aiTutor.budget.action": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "block"
+          ],
+          "default": "warn"
+        },
+        "aiTutor.pomodoro.focusMin": {
+          "type": "number",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 120
+        },
+        "aiTutor.pomodoro.shortBreakMin": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "maximum": 60
+        },
+        "aiTutor.pomodoro.longBreakMin": {
+          "type": "number",
+          "default": 15,
+          "minimum": 1,
+          "maximum": 90
+        },
+        "aiTutor.pomodoro.longEvery": {
+          "type": "number",
+          "default": 4,
+          "minimum": 2,
+          "maximum": 8
+        },
+        "aiTutor.pomodoro.autoStartBreak": {
+          "type": "boolean",
+          "default": false
+        },
+        "aiTutor.pomodoro.autoStartFocus": {
+          "type": "boolean",
+          "default": false
+        },
+        "aiTutor.pomodoro.freezesPerMonth": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "maximum": 2
+        },
+        "aiTutor.pomodoro.dailyGoalMin": {
+          "type": "number",
+          "default": 90,
+          "minimum": 1
+        },
+        "aiTutor.adaptive.enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "aiTutor.hotkeys": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

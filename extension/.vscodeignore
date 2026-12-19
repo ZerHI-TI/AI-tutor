@@ -1,0 +1,12 @@
+.vscode/**
+src/**
+test/**
+node_modules/**
+out/test/**
+out/src/**
+!out/extension.js
+scripts/**
+tsconfig.json
+*.map
+*.vsix
+.gitignore
