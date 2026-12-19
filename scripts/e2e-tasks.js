@@ -100,6 +100,9 @@ app.whenReady().then(async () => {
 
   // 6. Подтверждаем выполнение заданий
   await js(`document.querySelector('.tasks-done-row button')?.click()`);
+  await new Promise(r => setTimeout(r, 200));
+  // не все ответы приняты ИИ — подтверждаем завершение в модалке
+  await js(`document.querySelector('.modal-overlay .modal-yes')?.click()`);
   await new Promise(r => setTimeout(r, 2000));
   results.tasksStepCompleted = await js(`(() => {
     const steps = document.querySelectorAll('.stage')[0].querySelectorAll('.lesson-step');
@@ -111,6 +114,9 @@ app.whenReady().then(async () => {
   })()`);
   results.journalEntry = await js(`JSON.parse(localStorage.getItem('disciplines'))[0].journal.some(j => j.text.includes('Выполнены задания'))`);
   results.errorsInLog = await js(`JSON.parse(localStorage.getItem('app_logs') || '[]').length`);
+  results.lessonsShown = await js(`!!document.querySelector('.stage .stage-lessons .lesson-item')`);
+  results.lessonsCount = await js(`(() => { const d = JSON.parse(localStorage.getItem('disciplines'))[0]; return d.plan.items[0].lessons.length; })()`);
+  results.lessonKeepsStageCheck = await js(`(() => { const d = JSON.parse(localStorage.getItem('disciplines'))[0]; return !!d.plan.items[0].check; })()`);
 
   console.log('=== E2E RESULT ===');
   console.log(JSON.stringify(results, null, 2));
@@ -118,7 +124,7 @@ app.whenReady().then(async () => {
   const ok = results.disciplineCreated && results.planStages === 2 &&
     results.taskCards === 5 && results.taskCallsToAI === 3 &&
     results.doneButtonShown && results.tasksStepCompleted &&
-    results.cardsStepUnlocked && results.journalEntry;
+    results.cardsStepUnlocked && results.journalEntry && results.lessonsShown && results.lessonsCount === 1 && results.lessonKeepsStageCheck;
   console.log(ok ? 'E2E PASS' : 'E2E FAIL');
   app.exit(ok ? 0 : 1);
 });

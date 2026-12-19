@@ -7,10 +7,11 @@ function renderDiscipline() {
   const d = getDiscipline(current.discId);
   if (!d) { navigate('dashboard'); return; }
 
-  root.appendChild(el(`<h1><span class="icon" data-icon="book"></span>${escapeHtml(d.name)}</h1>`));
+  const frozenNow = typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d);
+  root.appendChild(el(`<h1><span class="icon" data-icon="book"></span>${escapeHtml(d.name)}${frozenNow ? ' ' + freezeBadgeHtml() : ''}</h1>`));
 
   if (current.tab === 'plan') renderPlanTab(root, d);
-  else if (current.tab === 'chat') renderChatTab(root, d);
+  else if (current.tab === 'chat') renderChatTab(root, d, typeof getChatUiScope === 'function' ? getChatUiScope(d) : undefined);
   else if (current.tab === 'exam') renderExamTab(root, d);
   else if (current.tab === 'settings') renderDiscSettingsTab(root, d);
   hydrateIcons(root);
@@ -42,18 +43,22 @@ function renderPlanTab(root, d) {
 
   const plan = d.plan;
   const done = plan.items.filter(i => i.status === 'done').length;
-  const pct = Math.round(done / plan.items.length * 100);
+  const totalLessons = plan.items.reduce((n, it) => n + (Array.isArray(it.lessons) ? it.lessons.length : 0), 0);
+  const doneLessons = plan.items.reduce((n, it) => n + (Array.isArray(it.lessons) ? it.lessons.filter(l => l && (l.completedAt || (typeof isLessonComplete === 'function' && isLessonComplete(d, l)))).length : 0), 0);
+  const pct = totalLessons ? Math.round(doneLessons / totalLessons * 100) : Math.round(done / plan.items.length * 100);
   const head = el(`<div class="plan-header">
     <div class="plan-goal-text">Цель: ${escapeHtml(plan.goal)}</div>
-    <div class="plan-meta">Дедлайн: ${fmtDate(plan.deadline)} · ~${plan.hoursPerDay} ч/день · закрыто ${done} из ${plan.items.length}</div>
+    <div class="plan-meta">Дедлайн: ${fmtDate(plan.deadline)} · ~${plan.hoursPerDay} ч/день · закрыто ${done} из ${plan.items.length}${totalLessons ? ` · уроков ${doneLessons} из ${totalLessons}` : ''}</div>
     ${plan.summary ? `<div class="plan-meta" style="margin-top:6px">${escapeHtml(plan.summary)}</div>` : ''}
     <div class="progressbar"><div style="width:${pct}%"></div></div>
   </div>`);
   const btnRow = el('<div class="controls" style="margin-top:14px"></div>');
   const exportBtn = el(`<button class="btn small"><span class="icon" data-icon="download"></span>Экспорт в Markdown</button>`);
   exportBtn.addEventListener('click', () => exportDiscipline(d));
-  const autoBtn = el(`<button class="btn small"><span class="icon" data-icon="calendar"></span>Авто-распределить</button>`);
+  const frozen = typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d);
+  const autoBtn = el(`<button class="btn small"${frozen ? ' disabled title="Курс заморожен"' : ''}><span class="icon" data-icon="calendar"></span>Авто-распределить</button>`);
   autoBtn.addEventListener('click', () => {
+    if (frozen) return;
     if (typeof openAutoDistributeModal === 'function') openAutoDistributeModal(d.id);
   });
   const rebuildBtn = el(`<button class="btn small danger"><span class="icon" data-icon="trash"></span>Удалить план</button>`);
@@ -69,6 +74,7 @@ function renderPlanTab(root, d) {
   });
   btnRow.appendChild(exportBtn);
   btnRow.appendChild(autoBtn);
+  if (typeof renderFreezeControl === 'function') renderFreezeControl(btnRow, d, () => renderDiscipline());
   btnRow.appendChild(rebuildBtn);
   head.appendChild(btnRow);
   root.appendChild(head);
@@ -137,8 +143,8 @@ async function generatePlan(d, form) {
   showLoader('Составляю программу обучения...');
   try {
     const data = await genJSON(
-      'Ты — методист. Составляешь реалистичные планы обучения. Отвечай ТОЛЬКО валидным JSON: {"summary":"2-3 предложения о стратегии","items":[{"title":"тема/этап","description":"что изучить и что сделать","days_from_start":1}]}. days_from_start — к какому дню от старта этап должен быть закрыт. Пиши на русском.',
-      `Цель: «${goal}». Срок: ${daysTotal} дней (до ${deadline}). Время: ~${hours} ч/день. Составь план из 5-15 этапов от простого к сложному, с равномерной нагрузкой.`,
+      'Ты — методист. Составляешь реалистичные планы обучения. Отвечай ТОЛЬКО валидным JSON: {"summary":"2-3 предложения о стратегии","items":[{"title":"тема/этап","description":"что изучить и что сделать","days_from_start":1,"lessons":[{"title":"урок","description":"что разобрать в уроке"}],"final_check":true}]}. days_from_start — к какому дню от старта этап должен быть закрыт. В этапе 1-4 урока, каждый урок — самостоятельная единица (материал → задания → карточки → проверка). final_check — нужна ли итоговая проверка этапа после уроков. Не генерируй учебный материал, задания, карточки и тесты — верни только структуру плана и уроков. Пиши на русском.',
+      `Цель: «${goal}». Срок: ${daysTotal} дней (до ${deadline}). Время: ~${hours} ч/день. Составь план из 5-15 этапов от простого к сложному, с равномерной нагрузкой. В каждом этапе выдели 1-4 урока с названием и описанием. Материал, задания, карточки и проверки будут сгенерированы позже по запросу — сейчас их не создавай.`,
       'quiz'
     );
     const rawItems = validatePlanItems(data);
@@ -150,6 +156,33 @@ async function generatePlan(d, form) {
       const minDay = i === 0 ? 1 : prevDays + 1;
       const days = Math.min(Math.max(it.days, minDay), Math.max(minDay, daysTotal));
       prevDays = days;
+      const rawLessons = Array.isArray(it.lessons) && it.lessons.length ? it.lessons : [{
+        title: it.title,
+        description: it.description,
+        materialText: null,
+        tasks: [],
+        cards: [],
+        check: null
+      }];
+      const lessons = rawLessons.map((l, li) => ({
+        id: `lesson_${planStamp}_${i}_${li}`,
+        title: l.title || `${it.title}: урок ${li + 1}`,
+        description: l.description || '',
+        order: li,
+        materialText: null,
+        tasks: [],
+        cards: [],
+        check: l.check === null ? null : {
+          questions: [],
+          currentAttempt: null,
+          attempts: 0,
+          score: null,
+          passRatio: null,
+          completedAt: null
+        },
+        completedAt: null,
+        progress: { material: false, tasks: false, cards: false, cardsReviewed: [] }
+      }));
       return {
         id: `item_${planStamp}_${i}`,
         title: it.title,
@@ -160,8 +193,15 @@ async function generatePlan(d, form) {
         attempts: 0,
         score: null,
         completedAt: null,
-        lesson: { material: false, tasks: false, cards: false },
-        materialText: null
+        lessons,
+        check: it.finalCheck === false ? null : {
+          questions: [],
+          currentAttempt: null,
+          attempts: 0,
+          score: null,
+          passRatio: null,
+          completedAt: null
+        }
       };
     });
     items.forEach((it, i) => {
@@ -177,9 +217,9 @@ async function generatePlan(d, form) {
     saveDiscipline(d);
     addJournal(d, `Создан план: <strong>${escapeHtml(goal)}</strong>, дедлайн ${fmtDate(deadline)}`, 'pass');
     unlockAchievement('first_plan');
+    renderDiscipline();
     try { await generateDiscAchievements(d); }
     catch (e) { appLog('ach_gen_fail', e && e.message); }
-    renderDiscipline();
   } catch (e) {
     showError(document.getElementById('view-discipline'), e);
   }

@@ -20,7 +20,7 @@ function renderWeekCard() {
       card.appendChild(el(`<div class="calendar-week-row">
         <span class="calendar-week-date">${escapeHtml(fmtDate(entry.dueDate))}</span>
         <b>${escapeHtml(entry.title)}</b>
-        <span class="calendar-week-disc">${escapeHtml(entry.discName)}</span>
+        <span class="calendar-week-disc">${escapeHtml(entry.discName)}${entry.frozen ? ' · заморожен' : ''}</span>
       </div>`));
     }
   }
@@ -69,10 +69,15 @@ function getDashboardDayStats(now = calendarToday()) {
 
 function firstOpenStepId(d, item) {
   if (!d || !item || !d.settings || typeof lessonSteps !== 'function' || typeof stepUnlocked !== 'function') return '';
-  for (const st of lessonSteps(d)) {
-    const done = st.id === 'test' ? item.status === 'done' : !!(item.lesson && item.lesson[st.id]);
-    if (!done && stepUnlocked(d, item, st.id)) return st.id;
+  const lesson = typeof activeLessonOf === 'function' ? activeLessonOf(item) : null;
+  if (lesson) {
+    for (const st of lessonSteps(d)) {
+      if (st.id === 'test' && !lesson.check) continue;
+      const done = st.id === 'test' ? !!(lesson.check && lesson.check.completedAt) : !!(lesson.progress && lesson.progress[st.id]);
+      if (!done && stepUnlocked(d, item, st.id, lesson)) return st.id;
+    }
   }
+  if (item.check && stepUnlocked(d, item, 'test')) return 'test';
   return '';
 }
 
@@ -80,7 +85,7 @@ function buildNowActions(now = calendarToday()) {
   const actions = [];
   const seen = new Set();
   const stageEntries = typeof collectStageEntries === 'function'
-    ? collectStageEntries({ includeCompleted: false })
+    ? collectStageEntries({ includeCompleted: false }).filter(e => !e.frozen)
     : [];
 
   if (typeof getDueMistakes === 'function') {
@@ -353,9 +358,11 @@ function renderDashboard() {
   let totalItems = 0, doneItems = 0, overdue = [], dueToday = [];
   for (const d of list) {
     if (!d.plan) continue;
+    const frozen = typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d);
     for (const it of d.plan.items) {
       totalItems++;
       if (it.status === 'done') doneItems++;
+      else if (frozen) continue;
       else if (today > it.dueDate) overdue.push({ d, it });
       else if (new Date(it.dueDate).toDateString() === new Date().toDateString()) dueToday.push({ d, it });
     }
@@ -515,8 +522,9 @@ function renderDashboard() {
         ${achBarHTML(rp.xpCurrent, rp.xpNext, rp.next ? `До ранга «${rp.next.genitive}»: ${rp.xpCurrent} из ${rp.xpNext} XP` : `Ранг «${rp.current.title}»: ${rp.xpCurrent} XP`, { showLabel: false, small: true })}
         <div class="rank-progress__hint">${rp.next ? `До «${escapeHtml(rp.next.genitive)}»: ${rp.xpRemaining} XP` : 'Максимальный ранг'}${rp.locked ? ' · откроется после экзамена' : ''}</div>
       </div>` : '';
-      const card = el(`<div class="disc-card">
-        <div class="disc-name"><span class="icon" data-icon="book"></span>${escapeHtml(d.name)}</div>
+      const frozen = typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d);
+      const card = el(`<div class="disc-card${frozen ? ' disc-card--frozen' : ''}">
+        <div class="disc-name"><span class="icon" data-icon="book"></span>${escapeHtml(d.name)}${frozen ? ' ' + freezeBadgeHtml() : ''}</div>
         <div class="disc-meta">${d.plan ? escapeHtml(d.plan.goal) : 'План ещё не создан'}</div>
         <div class="progressbar"><div style="width:${pct}%"></div></div>
         <div class="disc-meta" style="margin-top:8px;margin-bottom:0">${total ? `закрыто ${done} из ${total} · ${pct}%` : 'нажмите, чтобы начать'}</div>

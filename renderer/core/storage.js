@@ -74,11 +74,15 @@ const DEFAULT_DISC_SETTINGS = {
 
 function saveDiscipline(disc) {
   const list = store.disciplines;
+  if (typeof normalizeDiscipline === 'function') normalizeDiscipline(disc);
   const i = list.findIndex(d => d.id === disc.id);
   if (i >= 0) list[i] = disc; else list.push(disc);
   store.disciplines = list;
 }
-function getDiscipline(id) { return store.disciplines.find(d => d.id === id); }
+function getDiscipline(id) {
+  const found = store.disciplines.find(d => d.id === id);
+  return found && typeof normalizeDiscipline === 'function' ? normalizeDiscipline(found) : found;
+}
 
 function todayKey() { return new Date().toISOString().slice(0, 10); }
 

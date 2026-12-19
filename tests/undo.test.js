@@ -115,7 +115,10 @@ test('undo: восстановление этапа с пересчётом unlo
   const before = app.getDiscipline(d.id).plan.items.map(it => ({ id: it.id, unlockDate: it.unlockDate }));
 
   app.navigate('discipline', d.id, 'plan');
-  assert.ok(document.querySelector('.stage-top .btn.danger'), 'кнопка удаления этапа есть');
+  const stageMenuTrigger = document.querySelector('.stage-top .menu-trigger');
+  assert.ok(stageMenuTrigger, 'меню действий этапа есть');
+  stageMenuTrigger.click();
+  assert.ok(document.querySelector('.stage-menu .popup-item.danger'), 'удаление этапа доступно из меню');
 
   assert.strictEqual(app.deleteStage(d.id, 'item_1'), true);
   let cur = app.getDiscipline(d.id);

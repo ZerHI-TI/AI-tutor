@@ -53,6 +53,7 @@ app.whenReady().then(async () => {
     const subs2 = document.querySelectorAll('.tree-sub');
     if (subs2[1]) subs2[1].click();
     r.chatShown = !!document.getElementById('chat-input');
+    r.chatScopeTabs = document.querySelectorAll('.chat-scope-tab').length;
     r.chatGreeting = document.querySelector('.msg.ai') ? document.querySelector('.msg.ai').textContent.slice(0, 20) : null;
     // вкладка экзамена (должна быть заблокирована — нет плана)
     const subs3 = document.querySelectorAll('.tree-sub');
@@ -62,6 +63,7 @@ app.whenReady().then(async () => {
     const subs4 = document.querySelectorAll('.tree-sub');
     if (subs4[3]) subs4[3].click();
     r.discSettingsShown = !!document.getElementById('s-save');
+    r.freezeControlShown = !!document.querySelector('.freeze-btn');
     return r;
   })()`);
 

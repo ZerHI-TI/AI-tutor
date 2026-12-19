@@ -62,7 +62,7 @@ test('material: генерирует с ролью material, сохраняет 
   assert.strictEqual(saved.lesson.material, true);
   assert.strictEqual(app.getAch().counters.materials, 1);
   assert.match(stage.querySelector('.lesson-workspace').textContent, /Конспект 1/);
-  assert.ok(buttonByText(stage, 'Сгенерировать заново'));
+  assert.ok(!buttonByText(stage, 'Сгенерировать заново'), 'перегенерация живёт в меню урока, а не в контенте');
 
   // повторное открытие показывает сохранённый текст и не запрашивает ИИ
   const stage2 = makeStage(document);
@@ -71,13 +71,12 @@ test('material: генерирует с ролью material, сохраняет 
   assert.strictEqual(calls.length, callsAfterFirst);
   assert.match(stage2.querySelector('.lesson-workspace').textContent, /Конспект 1/);
 
-  // «Сгенерировать заново» сбрасывает текст и генерирует новый
-  buttonByText(stage2, 'Сгенерировать заново').click();
-  document.querySelector('.modal-yes').click();
-  await waitFor(() => {
-    const text = app.getDiscipline(d.id).plan.items[0].materialText;
-    return text && text.includes('Конспект 2');
-  }, 'регенерация');
+  // сброс кеша запускает новую генерацию
+  const resetDisc = app.getDiscipline(d.id);
+  resetDisc.plan.items[0].lessons[0].materialText = null;
+  resetDisc.plan.items[0].lessons[0].progress.material = false;
+  app.saveDiscipline(resetDisc);
+  await app.openLessonStep(app.getDiscipline(d.id), app.getDiscipline(d.id).plan.items[0], 'material', stage2);
   assert.match(stage2.querySelector('.lesson-workspace').textContent, /Конспект 2/);
   assert.strictEqual(app.getAch().counters.materials, 2);
 });
@@ -96,6 +95,15 @@ test('material: ошибка ИИ показывается и не отмеча�
 });
 
 /* ============ Шаг «Проверка» ============ */
+
+function answerQuestion(boxes, qText, correctOnly) {
+  const box = [...boxes].find(b => b.querySelector('.q-text').textContent.includes(qText));
+  assert.ok(box, 'вопрос ' + qText);
+  const opts = box.querySelectorAll('.quiz-opt');
+  const correct = qText === 'Q1' ? 0 : 1;
+  opts[correctOnly ? correct : (correct === 0 ? 1 : 0)].click();
+}
+
 function testQuestions() {
   return [
     { q: 'Q1', options: ['Верно 1', 'Неверно 1'], correct: 0, explanation: 'Пояснение 1' },
@@ -115,8 +123,8 @@ test('test: провал по passRatio — попытка, журнал fail, �
 
   const boxes = stage.querySelectorAll('.quiz-q');
   assert.strictEqual(boxes.length, 2);
-  boxes[0].querySelectorAll('.quiz-opt')[0].click(); // верно
-  boxes[1].querySelectorAll('.quiz-opt')[0].click(); // неверно
+  answerQuestion(boxes, 'Q1', true);
+  answerQuestion(boxes, 'Q2', false);
 
   const saved = app.getDiscipline(d.id).plan.items[0];
   assert.strictEqual(saved.status, 'pending');
@@ -149,8 +157,8 @@ test('test: сдача — status done, score, completedAt, журнал pass и
   await app.openLessonStep(disc, item, 'test', stage);
 
   const boxes = stage.querySelectorAll('.quiz-q');
-  boxes[0].querySelectorAll('.quiz-opt')[0].click();
-  boxes[1].querySelectorAll('.quiz-opt')[1].click();
+  answerQuestion(boxes, 'Q1', true);
+  answerQuestion(boxes, 'Q2', true);
 
   const saved = app.getDiscipline(d.id).plan.items[0];
   assert.strictEqual(saved.status, 'done');
@@ -175,6 +183,8 @@ test('test: без testData генерирует вопросы, пустой о
   d.settings.testQuestions = 3;
   app.saveDiscipline(d);
   const { d: disc, item } = freshItem(app, d.id);
+  item.lesson = { material: true, tasks: true, cards: true };
+  app.saveDiscipline(disc);
   const stage = makeStage(document);
   await app.openLessonStep(disc, item, 'test', stage);
 
@@ -189,6 +199,8 @@ test('test: без testData генерирует вопросы, пустой о
   const d2 = makeDiscipline(bad.app, 1);
   const st2 = makeStage(bad.document);
   const bd = bad.app.getDiscipline(d2.id);
+  bd.plan.items[0].lesson = { material: true, tasks: true, cards: true };
+  bad.app.saveDiscipline(bd);
   await bad.app.openLessonStep(bd, bd.plan.items[0], 'test', st2);
   assert.strictEqual(bad.app.getDiscipline(d2.id).plan.items[0].testData || null, null);
   assert.ok(st2.querySelector('.lesson-workspace .error-box'));
@@ -500,7 +512,9 @@ test('chat: контекст этапа из кнопки «Спросить т�
   const disc = app.getDiscipline(d.id);
   const stage = app.renderStage(disc, disc.plan.items[0], 0, Date.now());
   document.body.appendChild(stage);
-  stage.querySelector('.stage-top button').click();
+  stage.querySelector('.stage-top .menu-trigger').click();
+  const chatItem = [...stage.querySelectorAll('.stage-menu .popup-item')].find(b => b.textContent.includes('Чат этапа'));
+  chatItem.click();
 
   const view = document.getElementById('view-discipline');
   assert.ok(view.classList.contains('active'));
@@ -510,13 +524,14 @@ test('chat: контекст этапа из кнопки «Спросить т�
 
   view.querySelector('#chat-input').value = 'Вопрос по этапу';
   view.querySelector('#chat-send').click();
-  await waitFor(() => app.getDiscipline(d.id).chat.length === 2, 'ответ');
+  await waitFor(() => app.getChatScope(d.id, { type: 'stage', stageId: 'item_0' }).messages.length === 2, 'ответ в чате этапа');
   const sys = JSON.parse(calls[0][1].body).messages[0].content;
   assert.match(sys, /в контексте этапа «Тема 1»/);
+  assert.strictEqual(app.getChatScope(d.id, { type: 'general' }).messages.length, 0, 'общий чат не должен смешиваться');
 
-  // после открытия вкладки контекст сброшен
+  // после открытия общего чата контекст сброшен
   const fresh = document.createElement('div');
-  app.renderChatTab(fresh, app.getDiscipline(d.id));
+  app.renderChatTab(fresh, app.getDiscipline(d.id), { type: 'general' });
   assert.strictEqual(fresh.querySelector('.chat-context-note'), null);
 });
 

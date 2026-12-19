@@ -255,6 +255,7 @@ function collectStageEntries(opts = {}) {
         unlockDate: Number.isFinite(Number(item.unlockDate)) && Number(item.unlockDate) > 0 ? Number(item.unlockDate) : null,
         unlockKey,
         completed,
+        frozen: typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d),
         started: stageStarted(item),
         color: CALENDAR_COLORS[di % CALENDAR_COLORS.length],
         order: idx,
@@ -320,7 +321,7 @@ function getMonthLoad(year, month) {
 
 function countOverdueStages() {
   const today = dayKey(calendarToday());
-  return collectStageEntries({ includeCompleted: false }).filter(e => e.dueKey && e.dueKey < today).length;
+  return collectStageEntries({ includeCompleted: false }).filter(e => e.dueKey && !e.frozen && e.dueKey < today).length;
 }
 
 /* Просрочки как путь возврата: штраф пересчитывается из живого списка, а не копится.
@@ -329,7 +330,7 @@ function computeXpPenalty() {
   const today = dayKey(calendarToday());
   const unit = typeof OVERDUE_XP_PENALTY === 'number' ? OVERDUE_XP_PENALTY : 15;
   const list = collectStageEntries({ includeCompleted: false })
-    .filter(e => e && e.dueKey && today && e.dueKey < today && !(e.item && e.item.overdueClosed))
+    .filter(e => e && !e.frozen && e.dueKey && today && e.dueKey < today && !(e.item && e.item.overdueClosed))
     .sort((a, b) => ((a.dueDate || 0) - (b.dueDate || 0)) || a.order - b.order);
   return { count: list.length, penalty: list.length * unit, list };
 }
@@ -411,6 +412,9 @@ function planStageMove(discId, stageId, targetKey, opts = {}) {
   if (!d || !d.plan || !Array.isArray(d.plan.items) || !d.plan.items.length) {
     return { ok: false, error: 'План не найден', changes: [], affected: [] };
   }
+  if (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d)) {
+    return { ok: false, error: 'Курс заморожен: изменение сроков недоступно до разморозки', changes: [], affected: [] };
+  }
   const items = d.plan.items;
   const idx = items.findIndex(i => i.id === stageId);
   if (idx < 0) return { ok: false, error: 'Этап не найден', changes: [], affected: [] };
@@ -481,6 +485,7 @@ function planStageMove(discId, stageId, targetKey, opts = {}) {
 function applyStageChanges(discId, changes) {
   const d = getDiscipline(discId);
   if (!d || !d.plan || !Array.isArray(d.plan.items)) return false;
+  if (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d)) return false;
   pushCalendarUndo(d);
   const byId = new Map(d.plan.items.map(i => [i.id, i]));
   for (const ch of changes) {
@@ -532,6 +537,9 @@ function autoDistributePlan(discId, opts = {}) {
   const d = getDiscipline(discId);
   if (!d || !d.plan || !Array.isArray(d.plan.items) || !d.plan.items.length) {
     return { ok: false, error: 'В плане нет этапов', changes: [], warnings: [] };
+  }
+  if (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d)) {
+    return { ok: false, error: 'Курс заморожен: авто-распределение недоступно до разморозки', changes: [], warnings: [] };
   }
   const settings = getCalendarSettings();
   const workdays = calendarNormWorkdays(opts.workdays || settings.workdays);
@@ -635,6 +643,9 @@ function applyAutoDistribute(discId, changes) {
   const d = getDiscipline(discId);
   if (!d || !d.plan || !Array.isArray(changes) || !changes.length) {
     return { ok: false, error: 'Нет изменений' };
+  }
+  if (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d)) {
+    return { ok: false, error: 'Курс заморожен: авто-распределение недоступно до разморозки' };
   }
   pushCalendarUndo(d);
   const byId = new Map(d.plan.items.map(i => [i.id, i]));

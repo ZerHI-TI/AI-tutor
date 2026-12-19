@@ -142,10 +142,37 @@ function buildCommands() {
         run: () => {
           const target = cmdkGetDisciplines().find(x => x.id === d.id);
           if (!target) return;
+          if (tab.id === 'chat' && typeof setChatUiScope === 'function') setChatUiScope({ type: 'general' });
           cmdkNavigate('discipline', target.id, tab.id);
         }
       });
     }
+    add('Дисциплины', {
+      id: `disc:${d.id}:chat:general`,
+      title: `${d.name} · Открыть общий чат дисциплины`,
+      hint: 'Дисциплина → Общий чат',
+      icon: 'chat',
+      keywords: `общий чат дисциплина тьютор ${d.name}`,
+      run: () => {
+        if (typeof openGeneralChat === 'function') openGeneralChat(d.id);
+        else cmdkNavigate('discipline', d.id, 'chat');
+      }
+    });
+    const stageItems = d.plan && Array.isArray(d.plan.items) ? d.plan.items : [];
+    stageItems.forEach(it => {
+      if (!it || !it.id) return;
+      add('Дисциплины', {
+        id: `disc:${d.id}:chat:stage:${it.id}`,
+        title: `${d.name} · Открыть чат этапа «${it.title || 'Этап'}»`,
+        hint: 'Дисциплина → Чат этапа',
+        icon: 'chat',
+        keywords: `чат этапа тьютор ${d.name} ${it.title || ''}`,
+        run: () => {
+          if (typeof openStageChat === 'function') openStageChat(d.id, it.id);
+          else cmdkNavigate('discipline', d.id, 'chat');
+        }
+      });
+    });
   }
 
   for (const b of cmdkGetBooks()) {
@@ -235,6 +262,31 @@ function buildCommands() {
       cmdkNavigate('practice');
       const input = document.getElementById('pr-custom');
       if (input && typeof input.focus === 'function') input.focus();
+    }
+  });
+  add('Действия', {
+    id: 'action:open-general-chat', title: 'Открыть общий чат дисциплины', hint: 'Чат → Общий чат', icon: 'chat',
+    keywords: 'открыть общий чат дисциплины тьютор',
+    run: () => {
+      const discId = (typeof current !== 'undefined' && current && current.discId) || (cmdkGetDisciplines()[0] && cmdkGetDisciplines()[0].id);
+      if (!discId) { if (typeof showToast === 'function') showToast('Сначала выберите дисциплину'); return; }
+      if (typeof openGeneralChat === 'function') openGeneralChat(discId);
+      else cmdkNavigate('discipline', discId, 'chat');
+    }
+  });
+  add('Действия', {
+    id: 'action:open-stage-chat', title: 'Открыть чат этапа', hint: 'Чат → Чат этапа', icon: 'chat',
+    keywords: 'открыть чат этапа тьютор этап',
+    run: () => {
+      const discId = typeof current !== 'undefined' && current ? current.discId : null;
+      const d = discId && typeof getDiscipline === 'function' ? getDiscipline(discId) : (cmdkGetDisciplines()[0] || null);
+      if (!d || !d.plan || !Array.isArray(d.plan.items) || !d.plan.items.length) {
+        if (typeof showToast === 'function') showToast('Сначала создайте план с этапами');
+        return;
+      }
+      const stage = (pendingChatContext && pendingChatContext.discId === d.id && d.plan.items.find(it => it.id === pendingChatContext.itemId)) || d.plan.items[0];
+      if (typeof openStageChat === 'function') openStageChat(d.id, stage.id);
+      else { if (typeof setChatUiScope === 'function') setChatUiScope({ type: 'stage', stageId: stage.id }); cmdkNavigate('discipline', d.id, 'chat'); }
     }
   });
   add('Действия', {

@@ -3,6 +3,7 @@
 /* ================= Инициализация ================= */
 function init() {
   hydrateIcons(document);
+  if (typeof migrateAppData === 'function') migrateAppData();
   checkOverduePenalties(); // штраф XP за этапы, просроченные с прошлого запуска
   if (typeof recomputeStreak === 'function') recomputeStreak(); // серия и заморозки после старта
   updateApiStatus();

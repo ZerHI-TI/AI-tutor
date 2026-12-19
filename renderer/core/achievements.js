@@ -326,7 +326,8 @@ function disciplineRankProgress(discId, achState) {
     hint: DISCIPLINE_SOURCE_HINTS[source] || source
   }));
   const disc = typeof getDiscipline === 'function' ? getDiscipline(discId) : null;
-  const overdue = disc && disc.plan && Array.isArray(disc.plan.items)
+  const frozen = typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(disc);
+  const overdue = disc && !frozen && disc.plan && Array.isArray(disc.plan.items)
     ? disc.plan.items.filter(it => it && it.overduePenalized && it.status !== 'done').length
     : 0;
   return {

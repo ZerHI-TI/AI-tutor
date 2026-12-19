@@ -3,21 +3,77 @@
 /* ================= Валидация структур от модели ================= */
 function asStr(v) { return (typeof v === 'string' ? v : v == null ? '' : String(v)).trim(); }
 
+function validateLessonItem(raw, index) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const title = asStr(raw.title || raw.name);
+  if (!title) return null;
+  const description = asStr(raw.description);
+  const materialText = asStr(raw.materialText || raw.material) || null;
+  const tasks = validateTasks({ tasks: raw.tasks || raw.tasksData }, { min: 1, max: 14 });
+  const cards = validateCards({ cards: raw.cards || raw.cardsData });
+  const rawCheck = raw.check !== undefined ? raw.check : raw.test;
+  const checkQuestions = validateQuestions({ questions: Array.isArray(rawCheck) ? rawCheck : (rawCheck && rawCheck.questions) || [] });
+  const hasCheck = raw.check !== false && rawCheck !== null;
+  const hasContent = !!(description || materialText || tasks.length || cards.length || checkQuestions.length);
+  if (!hasContent) return null;
+  return {
+    title,
+    description,
+    materialText,
+    tasks,
+    cards,
+    check: hasCheck ? { questions: checkQuestions } : null,
+    order: index
+  };
+}
+
 function validatePlanItems(data) {
   const items = Array.isArray(data && data.items) ? data.items : [];
-  return items.map(it => ({
-    title: asStr(it && it.title),
-    description: asStr(it && it.description),
-    days: Math.max(1, Math.round(+((it && it.days_from_start)) || 1))
-  })).filter(it => it.title);
+  return items.map(it => {
+    const title = asStr(it && it.title);
+    const rawLessons = Array.isArray(it && it.lessons) ? it.lessons : [];
+    const lessons = rawLessons.map((l, i) => validateLessonItem(l, i)).filter(Boolean);
+    const finalCheck = !(it && (it.final_check === false || it.finalCheck === false));
+    return {
+      title,
+      description: asStr(it && it.description),
+      days: Math.max(1, Math.round(+((it && it.days_from_start)) || 1)),
+      lessons,
+      finalCheck
+    };
+  }).filter(it => it.title);
+}
+
+function validateStageLessonBreakdown(data) {
+  const raw = Array.isArray(data)
+    ? data
+    : Array.isArray(data && data.lessons)
+      ? data.lessons
+      : Array.isArray(data && data.items && data.items[0] && data.items[0].lessons)
+        ? data.items[0].lessons
+        : [];
+  const out = [];
+  const seen = new Set();
+  for (const lesson of raw) {
+    const title = asStr(lesson && (lesson.title || lesson.name));
+    if (!title) continue;
+    const key = title.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ title, description: asStr(lesson && lesson.description) });
+    if (out.length >= 4) break;
+  }
+  return out;
 }
 
 function validateQuestions(data) {
   const qs = Array.isArray(data && data.questions) ? data.questions : [];
-  return qs.map(q => {
+  return qs.map((q, i) => {
     const options = (Array.isArray(q && q.options) ? q.options : []).map(asStr).filter(Boolean);
     const correct = Math.trunc(+(q && q.correct));
-    return { q: asStr(q && q.q), options, correct, explanation: asStr(q && q.explanation) };
+    const text = asStr(q && q.q);
+    const id = asStr(q && q.id) || 'q_' + (typeof modelHash === 'function' ? modelHash(text + '|' + options.join('|')) : i.toString(36)) + '_' + i;
+    return { id, q: text, options, correct, explanation: asStr(q && q.explanation) };
   }).filter(q => q.q && q.options.length >= 2 && Number.isInteger(q.correct) && q.correct >= 0 && q.correct < q.options.length);
 }
 
@@ -480,6 +536,7 @@ function validateTasks(data, range) {
   return ts.map(t => {
     let xp = Math.round(+(t && t.xp)) || (range ? range.min : 1);
     if (range) xp = Math.min(range.max, Math.max(range.min, xp));
-    return { id: 't' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), question: asStr(t && t.question), answer: asStr(t && t.answer), xp };
+    const question = asStr(t && t.question);
+    return { id: 't' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), question, answer: asStr(t && t.answer), xp };
   }).filter(t => t.question && t.answer);
 }

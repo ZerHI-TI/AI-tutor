@@ -1,12 +1,12 @@
 {
   "name": "ai-tutor",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "description": "AI-тьютор: материалы, задания, тесты и флешкарты",
   "author": "Ilya",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/app.test.js tests/achievements-progress.test.js tests/books.test.js tests/language.test.js tests/mastery.test.js tests/main-core.test.js tests/ipc-contract.test.js tests/storage.test.js tests/disciplines.test.js tests/math.test.js tests/pomodoro.test.js tests/streak.test.js tests/calendar.test.js tests/undo.test.js tests/usage.test.js tests/chat-memory.test.js tests/mindmap.test.js tests/quests.test.js tests/past-you.test.js tests/achievements-collection.test.js tests/sync.test.js",
+    "test": "node --test tests/app.test.js tests/achievements-progress.test.js tests/books.test.js tests/language.test.js tests/mastery.test.js tests/main-core.test.js tests/ipc-contract.test.js tests/storage.test.js tests/disciplines.test.js tests/math.test.js tests/pomodoro.test.js tests/streak.test.js tests/calendar.test.js tests/undo.test.js tests/usage.test.js tests/chat-memory.test.js tests/mindmap.test.js tests/quests.test.js tests/past-you.test.js tests/achievements-collection.test.js tests/sync.test.js tests/lessons.test.js tests/task-dedupe.test.js tests/quiz-shuffle.test.js tests/chat-scopes.test.js tests/freeze.test.js",
     "build:extension": "npm --prefix extension run compile",
     "test:extension": "npm --prefix extension test",
     "dist": "electron-builder --win nsis zip",

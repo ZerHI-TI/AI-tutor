@@ -142,9 +142,12 @@ test('calendar: collectStageEntries собирает этапы всех дис�
   assert.strictEqual(app.getStagesForDay(today).length, 1);
   assert.strictEqual(app.getUndatedStages().length, 1);
 
-  const load = app.getWeekLoad(app.getWeekStart(app.calendarToday(), 1));
+  const weekStart = app.getWeekStart(app.calendarToday(), 1);
+  const weekKeys = new Set(app.getWeekDays(weekStart).map(d => app.dayKey(d)));
+  const expectedWeekCount = all.filter(e => e.dueKey && weekKeys.has(e.dueKey)).length;
+  const load = app.getWeekLoad(weekStart);
   assert.strictEqual(load.days.length, 7);
-  assert.strictEqual(load.days.reduce((n, d) => n + d.count, 0), 3);
+  assert.strictEqual(load.days.reduce((n, d) => n + d.count, 0), expectedWeekCount);
 });
 
 test('calendar: countOverdueStages считает по ключу дня', () => {

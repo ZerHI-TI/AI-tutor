@@ -207,10 +207,12 @@ function renderSidebar() {
     const isActive = current.type === 'discipline' && current.discId === d.id;
     const isOpen = expandedDiscs.has(d.id) || isActive;
     const box = el(`<div class="tree-discipline${isOpen ? ' open' : ''}"></div>`);
+    const frozen = typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d);
     const head = el(`<div class="tree-head${isActive ? ' active' : ''}">
       <span class="icon chev" data-icon="chevron"></span>
       <span class="icon" data-icon="book"></span>
       <span class="tree-name">${escapeHtml(d.name)}</span>
+      ${frozen ? '<span class="freeze-badge" title="Курс заморожен">Заморожен</span>' : ''}
     </div>`);
     head.addEventListener('click', () => {
       if (expandedDiscs.has(d.id)) expandedDiscs.delete(d.id); else expandedDiscs.add(d.id);
@@ -302,6 +304,7 @@ document.getElementById('add-discipline').addEventListener('click', () => {
       settings: { ...DEFAULT_DISC_SETTINGS },
       plan: null,
       exam: null,
+      freeze: { active: false, startedAt: 0, startedDay: '', totalDays: 0 },
       chat: [],
       journal: []
     };

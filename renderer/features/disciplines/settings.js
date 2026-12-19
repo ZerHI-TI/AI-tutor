@@ -35,6 +35,16 @@ function renderDiscSettingsTab(root, d) {
   </div>`);
   root.appendChild(g2);
 
+  const gFreeze = el(`<div class="settings-group" style="margin-top:16px">
+    <h3>Заморозка курса</h3>
+    <p class="hint">Замороженный курс не получает новые просрочки, напоминания и не открывает этапы по календарю. При разморозке сроки незавершённых этапов сдвигаются на число дней заморозки.</p>
+    <div class="controls freeze-settings-row"></div>
+  </div>`);
+  root.appendChild(gFreeze);
+  if (typeof renderFreezeControl === 'function') {
+    renderFreezeControl(gFreeze.querySelector('.freeze-settings-row'), d, () => renderDiscipline());
+  }
+
   g2.querySelector('#s-save').addEventListener('click', () => {
     d.settings.requireMaterial = g.querySelector('#s-material').checked;
     d.settings.requireTasks = g.querySelector('#s-tasks').checked;
@@ -93,6 +103,10 @@ function renderDiscSettingsTab(root, d) {
       const mindmaps = typeof mindmapTakeForPrefix === 'function' ? mindmapTakeForPrefix(`disc:${d.id}:`) : {};
       if (Object.keys(mindmaps).length) related.mindmaps = mindmaps;
       if (typeof mindmapForgetStage === 'function') mindmapForgetStage(d.id);
+      if (typeof chatTakeScopesForDisc === 'function') {
+        const taken = chatTakeScopesForDisc(d.id);
+        if (Object.keys(taken).length) related.chats = taken;
+      }
       if (typeof Undo !== 'undefined') {
         let snapshot;
         try { snapshot = JSON.parse(JSON.stringify(d)); } catch { snapshot = d; }
@@ -157,6 +171,9 @@ if (typeof Undo !== 'undefined') {
       if (related.mindmaps && typeof mindmapRestore === 'function') {
         mindmapRestore(related.mindmaps);
       }
+      if (related.chats && typeof chatRestoreScopes === 'function') {
+        chatRestoreScopes(related.chats);
+      }
     }
     return true;
   });
@@ -168,16 +185,54 @@ function exportDiscipline(d) {
   let out = `# ${d.name}\n\n**Цель:** ${d.plan.goal}\n**Дедлайн:** ${fmtDate(d.plan.deadline)}\n\n`;
   if (d.plan.summary) out += `${d.plan.summary}\n\n`;
   d.plan.items.forEach((it, i) => {
-    out += `## ${i + 1}. ${it.title} ${it.status === 'done' ? '(закрыто)' : ''}\n\n${it.description}\n\nСрок: ${fmtDate(it.dueDate)}\n`;
-    if (it.status === 'done') out += `Результат проверки: ${it.score}, закрыто ${fmtDate(it.completedAt)}\n`;
-    if (it.materialText) out += `\n### Материал\n\n${it.materialText}\n`;
-    if (it.tasksData && it.tasksData.length) {
-      out += `\n### Задания\n\n`;
-      it.tasksData.forEach((t, ti) => { out += `**${ti + 1}.** ${t.question}\n\nРешение: ${t.answer}\n\n`; });
-    }
-    if (it.cardsData && it.cardsData.length) {
-      out += `\n### Флешкарты\n\n`;
-      it.cardsData.forEach(c => { out += `- **${c.front}** — ${c.back}\n`; });
+    out += `## ${i + 1}. ${it.title} ${it.status === 'done' ? '(закрыто)' : ''}
+
+${it.description}
+
+Срок: ${fmtDate(it.dueDate)}
+`;
+    if (it.status === 'done') out += `Результат проверки: ${it.score}, закрыто ${fmtDate(it.completedAt)}
+`;
+    const lessons = Array.isArray(it.lessons) && it.lessons.length ? it.lessons : [{
+      title: it.title, materialText: it.materialText, tasks: it.tasksData || [], cards: it.cardsData || []
+    }];
+    lessons.forEach((lesson, li) => {
+      if (lessons.length > 1) out += `
+### Урок ${li + 1}. ${lesson.title}${lesson.completedAt ? ' (завершён)' : ''}
+`;
+      if (lesson.materialText) out += `
+${lessons.length > 1 ? '#### ' : '### '}Материал
+
+${lesson.materialText}
+`;
+      const tasks = Array.isArray(lesson.tasks) ? lesson.tasks : [];
+      if (tasks.length) {
+        out += `
+${lessons.length > 1 ? '#### ' : '### '}Задания
+
+`;
+        tasks.forEach((t, ti) => { out += `**${ti + 1}.** ${t.question}
+
+Решение: ${t.answer}
+
+`; });
+      }
+      const cards = Array.isArray(lesson.cards) ? lesson.cards : [];
+      if (cards.length) {
+        out += `
+${lessons.length > 1 ? '#### ' : '### '}Флешкарты
+
+`;
+        cards.forEach(c => { out += `- **${c.front}** — ${c.back}
+`; });
+      }
+    });
+    if (it.check && it.check.questions && it.check.questions.length) {
+      out += `
+### Итоговая проверка
+
+${it.check.completedAt ? 'Пройдена' : 'Не пройдена'}: ${it.check.score || '—'}
+`;
     }
     out += '\n';
   });

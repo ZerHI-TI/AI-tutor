@@ -169,6 +169,7 @@ const notifications = {
     const list = [];
     for (const d of store.disciplines) {
       if (!d.plan) continue;
+      if (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d)) continue;
       for (const it of d.plan.items) {
         if (it.status === 'done' || it.overduePenalized || it.overdueClosed) continue;
         if (now > it.dueDate) list.push({ d, it });
@@ -182,6 +183,7 @@ const notifications = {
     const todayStr = new Date().toDateString();
     for (const d of store.disciplines) {
       if (!d.plan) continue;
+      if (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(d)) continue;
       for (const it of d.plan.items) {
         if (it.status === 'done') continue;
         if (new Date(it.dueDate).toDateString() === todayStr) {

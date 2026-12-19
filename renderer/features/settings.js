@@ -2,11 +2,11 @@
 
 /* ================= Внешний вид (темы, акцент, шрифт) ================= */
 const THEMES = [
-  { id: 'dark', label: 'Тёмная', colors: ['#0f1117', '#171a23', '#6c8cff'] },
+  { id: 'dark', label: 'Тёмная', colors: ['#0E1015', '#1B1F2A', '#8B5CF6'] },
   { id: 'light', label: 'Светлая', colors: ['#f4f6fb', '#ffffff', '#4f6ef7'] },
-  { id: 'system', label: 'Системная', colors: ['#0f1117', '#f4f6fb', '#6c8cff'] }
+  { id: 'system', label: 'Системная', colors: ['#0E1015', '#f4f6fb', '#8B5CF6'] }
 ];
-const ACCENTS = ['#6c8cff', '#8b6cff', '#4ade80', '#f59e0b', '#ef476f', '#22d3ee'];
+const ACCENTS = ['#8B5CF6', '#8b6cff', '#4ade80', '#f59e0b', '#ef476f', '#22d3ee'];
 
 function applyAppearance() {
   const savedTheme = localStorage.getItem('ui_theme') || 'dark';
@@ -18,7 +18,7 @@ function applyAppearance() {
   else delete document.documentElement.dataset.theme;
   if (font !== 'default') document.documentElement.dataset.font = font;
   else delete document.documentElement.dataset.font;
-  document.documentElement.style.setProperty('--accent', accent || (theme === 'light' ? '#4f6ef7' : '#6c8cff'));
+  document.documentElement.style.setProperty('--accent', accent || (theme === 'light' ? '#4f6ef7' : '#8B5CF6'));
 }
 
 function openSettingsTab(tab) {
@@ -51,7 +51,7 @@ function renderAppearanceControls() {
     dot.addEventListener('click', () => { localStorage.setItem('ui_accent', c); applyAppearance(); renderAppearanceControls(); });
     accentRow.appendChild(dot);
   }
-  const picker = el(`<input type="color" class="accent-picker" title="Свой цвет акцента" value="${curAccent || '#6c8cff'}">`);
+  const picker = el(`<input type="color" class="accent-picker" title="Свой цвет акцента" value="${curAccent || '#8B5CF6'}">`);
   // только change: событие input пересоздаёт элемент во время выбора и рушит диалог выбора цвета
   picker.addEventListener('change', () => { localStorage.setItem('ui_accent', picker.value); applyAppearance(); renderAppearanceControls(); });
   accentRow.appendChild(picker);

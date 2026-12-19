@@ -351,3 +351,58 @@ function fireConfetti() {
     return false;
   }
 }
+/* ================= Всплывающие меню ================= */
+let popupMenuState = null;
+
+function closePopupMenu() {
+  const state = popupMenuState;
+  if (!state) return false;
+  popupMenuState = null;
+  state.menu.classList.add('hidden');
+  state.trigger.setAttribute('aria-expanded', 'false');
+  document.removeEventListener('pointerdown', state.onDoc, true);
+  document.removeEventListener('keydown', state.onKey, true);
+  if (typeof navPopLayer === 'function') navPopLayer(state.layerId);
+  if (typeof state.onClose === 'function') {
+    try { state.onClose(); } catch { /* закрытие не должно ломать интерфейс */ }
+  }
+  return true;
+}
+
+/* Одно открытое меню на приложение: повторный клик по триггеру закрывает его. */
+function togglePopupMenu(wrap, trigger, menu, opts = {}) {
+  if (!wrap || !trigger || !menu) return false;
+  if (popupMenuState && popupMenuState.menu === menu && !menu.classList.contains('hidden')) {
+    closePopupMenu();
+    return false;
+  }
+  closePopupMenu();
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const state = {
+    wrap,
+    trigger,
+    menu,
+    layerId: options.layerId || 'popup-menu',
+    onClose: typeof options.onClose === 'function' ? options.onClose : null
+  };
+  state.onDoc = event => {
+    if (!wrap.contains(event.target)) closePopupMenu();
+  };
+  state.onKey = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePopupMenu();
+    if (typeof trigger.focus === 'function') trigger.focus();
+  };
+  menu.classList.remove('hidden');
+  trigger.setAttribute('aria-expanded', 'true');
+  popupMenuState = state;
+  document.addEventListener('pointerdown', state.onDoc, true);
+  document.addEventListener('keydown', state.onKey, true);
+  if (typeof navPushLayer === 'function') navPushLayer(state.layerId, closePopupMenu);
+  if (typeof options.onOpen === 'function') {
+    try { options.onOpen(); } catch { /* необязательный хук */ }
+  }
+  return true;
+}

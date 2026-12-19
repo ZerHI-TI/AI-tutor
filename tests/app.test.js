@@ -164,13 +164,13 @@ test('lessonSteps: отключённые шаги исключаются', () =
   );
 });
 
-test('stepUnlocked: материал и задания открываются по порядку, тест — всегда', () => {
+test('stepUnlocked: материал и задания открываются по порядку, итоговый тест — после шагов', () => {
   const { app } = createApp();
   const d = { settings: { ...app.DEFAULT_DISC_SETTINGS } };
   const item = { lesson: { material: false, tasks: false, cards: false } };
   assert.strictEqual(app.stepUnlocked(d, item, 'material'), true);
   assert.strictEqual(app.stepUnlocked(d, item, 'tasks'), false);
-  assert.strictEqual(app.stepUnlocked(d, item, 'test'), true); // тест доступен всегда
+  assert.strictEqual(app.stepUnlocked(d, item, 'test'), false); // итоговая проверка ждёт завершения урока
   item.lesson.material = true;
   assert.strictEqual(app.stepUnlocked(d, item, 'tasks'), true);
   assert.strictEqual(app.stepUnlocked(d, item, 'cards'), false);
@@ -184,7 +184,7 @@ test('stepUnlocked: необязательные шаги не блокирую�
   const d = { settings: { ...app.DEFAULT_DISC_SETTINGS, requireMaterial: false, requireCards: false } };
   const item = { lesson: { material: false, tasks: false, cards: false } };
   assert.strictEqual(app.stepUnlocked(d, item, 'tasks'), true);
-  assert.strictEqual(app.stepUnlocked(d, item, 'test'), true); // тест не требует задания
+  assert.strictEqual(app.stepUnlocked(d, item, 'test'), false); // пока обязательные шаги не закрыты
   item.lesson.tasks = true;
   assert.strictEqual(app.stepUnlocked(d, item, 'test'), true);
 });
@@ -228,7 +228,7 @@ test('isStageLocked: сохранённый unlockDate имеет приорит
 
   d.settings.lockStages = false;
   assert.strictEqual(app.isStageLocked(d, item), false);
-  assert.strictEqual(app.stepUnlocked(d, item, 'test'), true);
+  assert.strictEqual(app.stepUnlocked(d, item, 'material'), true);
 });
 
 test('openLessonStep: заблокированный этап не открывает шаги и не дёргает ИИ', async () => {
@@ -1200,7 +1200,7 @@ test('exportBackup → importBackup: данные восстанавливают
   const text = await blobs[blobs.length - 1].text();
   assert.ok(!text.includes('sk-secret'));
   const backup = JSON.parse(text);
-  assert.strictEqual(backup.version, 1);
+  assert.strictEqual(backup.version, 2);
   assert.strictEqual(backup.disciplines.length, 1);
 
   // импорт в чистое приложение

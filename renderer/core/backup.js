@@ -13,9 +13,10 @@ async function exportBackup() {
     } catch { /* пропускаем */ }
   }
   const data = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    disciplines: store.disciplines,
+    disciplines: store.disciplines.map(d => (typeof normalizeDiscipline === 'function' ? normalizeDiscipline(d) : d)),
+    chats: typeof exportChatScopes === 'function' ? exportChatScopes() : {},
     activity: store.activity,
     profile: getProfile(),
     achievements: getAch(),
@@ -57,7 +58,37 @@ async function importBackup(data) {
     throw new Error('Файл не похож на бэкап AI-тьютора (нет массива disciplines).');
   }
   const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
-  store.disciplines = data.disciplines;
+  const legacyChats = {};
+  const normalizedDisciplines = data.disciplines.map(raw => {
+    let copy;
+    try { copy = JSON.parse(JSON.stringify(raw)); } catch { copy = raw; }
+    if (!isPlainObject(copy)) return copy;
+    if (isPlainObject(copy) && (Object.prototype.hasOwnProperty.call(copy, 'chat') || Object.prototype.hasOwnProperty.call(copy, 'chatSummary'))) {
+      const oldChat = Array.isArray(copy.chat) ? copy.chat : [];
+      const oldSummary = isPlainObject(copy.chatSummary) ? copy.chatSummary : null;
+      if (oldChat.length || oldSummary) {
+        legacyChats['chat:' + copy.id + ':general'] = { messages: oldChat, chatSummary: oldSummary, draft: '', updatedAt: 0 };
+      }
+      try { delete copy.chat; } catch { /* пусто */ }
+      try { delete copy.chatSummary; } catch { /* пусто */ }
+    }
+    return typeof normalizeDiscipline === 'function' ? normalizeDiscipline(copy) : copy;
+  }).filter(d => isPlainObject(d));
+  store.disciplines = normalizedDisciplines;
+  if (typeof replaceAllChatScopes === 'function') {
+    if (isPlainObject(data.chats)) {
+      const mergedChats = { ...data.chats };
+      for (const [key, value] of Object.entries(legacyChats)) {
+        if (!mergedChats[key]) mergedChats[key] = value;
+      }
+      replaceAllChatScopes(mergedChats);
+    } else if (Object.keys(legacyChats).length) {
+      for (const [key, value] of Object.entries(legacyChats)) {
+        const imported = typeof normalizeImportedChatKey === 'function' ? normalizeImportedChatKey(key, value) : null;
+        if (imported) saveChatScope(imported.discId, imported.scope, imported.data);
+      }
+    }
+  }
   if (isPlainObject(data.activity)) store.activity = data.activity;
   if (isPlainObject(data.profile)) saveProfile(data.profile);
   if (isPlainObject(data.achievements)) saveAch(data.achievements);

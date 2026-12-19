@@ -335,9 +335,13 @@ function getActiveSummaryTarget() {
   if (current.type === 'discipline' && current.tab === 'chat' && typeof getDiscipline === 'function') {
     const d = getDiscipline(current.discId);
     if (!d) return null;
+    const scope = typeof getChatUiScope === 'function' ? getChatUiScope(d) : { type: 'general' };
+    const label = scope.type === 'general'
+      ? 'общий чат дисциплины «' + d.name + '»'
+      : (scope.type === 'stage' ? 'чат этапа дисциплины «' + d.name + '»' : 'чат урока дисциплины «' + d.name + '»');
     return {
-      chat: chatMemoryChat(d, 'chat', { save: () => saveDiscipline(d) }),
-      label: 'чат дисциплины «' + d.name + '»',
+      chat: typeof chatMemoryForScope === 'function' ? chatMemoryForScope(d.id, scope) : chatMemoryChat(d, 'chat', { save: () => saveDiscipline(d) }),
+      label,
       rerender: () => { if (typeof renderDiscipline === 'function') renderDiscipline(); }
     };
   }

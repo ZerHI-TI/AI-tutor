@@ -167,8 +167,9 @@ function renderDayCell(day, limit, allEntries) {
 function calendarChip(entry) {
   const settings = getCalendarSettings();
   const today = dayKey(calendarToday());
-  const status = entry.completed ? 'завершено' : entry.dueKey && entry.dueKey < today ? 'просрочено' : entry.dueKey === today ? 'сегодня' : '';
-  const chip = el(`<div class="cal-stage-chip${entry.completed ? ' cal-stage-chip--done' : ''}${status === 'просрочено' ? ' cal-stage-chip--overdue' : ''}" tabindex="0" role="button" draggable="false" title="${escapeHtml(entry.discName + ' · ' + entry.title)}">
+  const frozen = !!entry.frozen || (typeof isDisciplineFrozen === 'function' && isDisciplineFrozen(getDiscipline(entry.discId)));
+  const status = entry.completed ? 'завершено' : frozen ? 'Заморожен' : entry.dueKey && entry.dueKey < today ? 'просрочено' : entry.dueKey === today ? 'сегодня' : '';
+  const chip = el(`<div class="cal-stage-chip${entry.completed ? ' cal-stage-chip--done' : ''}${status === 'просрочено' ? ' cal-stage-chip--overdue' : ''}${frozen ? ' cal-stage-chip--frozen' : ''}" tabindex="0" role="button" draggable="false" title="${escapeHtml(entry.discName + ' · ' + entry.title + (frozen ? ' · курс заморожен' : ''))}">
     <span class="cal-chip-title">${escapeHtml(entry.title)}</span>
     ${status ? `<span class="cal-chip-status">${status}</span>` : ''}
   </div>`);
@@ -176,7 +177,7 @@ function calendarChip(entry) {
   chip.dataset.disc = entry.discId;
   chip.dataset.stage = entry.stageId;
 
-  if (!entry.completed) {
+  if (!entry.completed && !frozen) {
     chip.setAttribute('draggable', 'true');
     chip.addEventListener('dragstart', e => {
       calendarDragPayload = { discId: entry.discId, stageId: entry.stageId };
